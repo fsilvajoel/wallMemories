@@ -25,6 +25,9 @@ package-dir = {"" = "src"}
 [tool.setuptools.package-data]
 parede = ["templates/*.html", "static/*", "fontes/*.ttf"]
 
+[project.scripts]
+parede = "parede.cli:main"
+
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff"]
 
