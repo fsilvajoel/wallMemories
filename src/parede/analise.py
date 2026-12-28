@@ -12,8 +12,8 @@ from .momentos import (
     Momento,
     Motivo,
     _cidade_mais_frequente,
-    _pessoas_frequentes,
     detectar,
+    pessoas_frequentes,
 )
 from .polaroid import (
     Corte,
@@ -134,7 +134,7 @@ def analisar(
     momentos = detectar(fotos, pessoas, datas)
 
     favoritas = {p.id for p in pessoas if p.favorita}
-    frequentes = _pessoas_frequentes(fotos, pessoas)[:10]
+    frequentes = pessoas_frequentes(fotos)[:10]
     importantes = favoritas | set(frequentes)
 
     ids_momento = {fid for m in momentos for fid in m.fotos}
