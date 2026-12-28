@@ -8,6 +8,7 @@ from parede.revisao import (
     CorteXYL,
     Estado,
     Revisao,
+    ajustar_corte,
 )
 from parede.tipos import Foto
 from parede.web import criar_app
@@ -78,6 +79,7 @@ def _revisao(
     escolhidas: tuple[str, ...] = ("f1", "f2"),
     reservas: tuple[str, ...] = ("r1",),
     sem_local: tuple[str, ...] = ("f1",),
+    cortes: dict[str, CorteXYL] | None = None,
 ) -> Revisao:
     return Revisao(
         id=id,
@@ -92,7 +94,7 @@ def _revisao(
         escolhidas=escolhidas,
         reservas=reservas,
         legendas={"f1": "Praia", "f2": "Mar", "r1": "Por do sol"},
-        cortes={"f1": (0.1, 0.2, 0.5), "f2": (0.0, 0.0, 1.0), "r1": (0.0, 0.0, 1.0)},
+        cortes=cortes if cortes is not None else {"f1": (0.1, 0.2, 0.5), "f2": (0.0, 0.0, 1.0), "r1": (0.0, 0.0, 1.0)},
         sem_local=sem_local,
         repetido_em=None,
     )
@@ -228,6 +230,56 @@ def test_post_sem_cabecalho_da_403() -> None:
     assert resposta.status_code == 403
 
 
+def test_body_tem_data_momento() -> None:
+    imagens = ImagensFalsas()
+    revisao = _revisao(id="m2")
+    repo = RepositorioFalso([revisao])
+    repo.fotos = {"f1": _foto("f1"), "f2": _foto("f2"), "r1": _foto("r1")}
+    cliente = _cliente(repo, imagens)
+
+    resposta = cliente.get("/momento/m2")
+    assert resposta.status_code == 200
+    assert 'data-momento="m2"' in resposta.text
+
+
+def test_img_tem_data_foto_id() -> None:
+    imagens = ImagensFalsas()
+    revisao = _revisao(id="m3")
+    repo = RepositorioFalso([revisao])
+    repo.fotos = {"f1": _foto("f1"), "f2": _foto("f2"), "r1": _foto("r1")}
+    cliente = _cliente(repo, imagens)
+
+    resposta = cliente.get("/momento/m3")
+    assert resposta.status_code == 200
+    corpo = resposta.text
+    assert 'data-foto-id="f1"' in corpo
+    assert 'data-foto-id="f2"' in corpo
+
+
+def test_polaroid_tem_dados_de_corte_e_dimensoes() -> None:
+    imagens = ImagensFalsas()
+    revisao = _revisao(
+        id="m4",
+        cortes={"f1": (0.125, 0.25, 0.5), "f2": (0.0, 0.0, 1.0)},
+    )
+    repo = RepositorioFalso([revisao])
+    repo.fotos = {
+        "f1": _foto("f1", largura=4000, altura=3000),
+        "f2": _foto("f2", largura=2000, altura=1500),
+        "r1": _foto("r1"),
+    }
+    cliente = _cliente(repo, imagens)
+
+    resposta = cliente.get("/momento/m4")
+    assert resposta.status_code == 200
+    corpo = resposta.text
+    assert 'data-corte-x="0.125"' in corpo
+    assert 'data-corte-y="0.25"' in corpo
+    assert 'data-corte-lado="0.5"' in corpo
+    assert 'data-largura="4000"' in corpo
+    assert 'data-altura="3000"' in corpo
+
+
 def test_foto_fora_das_revisoes_da_404() -> None:
     imagens = ImagensFalsas()
     repo = RepositorioFalso([_revisao()])
@@ -238,14 +290,43 @@ def test_foto_fora_das_revisoes_da_404() -> None:
     assert cliente.get("/polaroid/inexistente/f1").status_code == 404
 
 
+def test_ajustar_corte_valida_limites_da_foto() -> None:
+    revisao = _revisao()
+    foto_grande = Foto(
+        id="f1",
+        nome_arquivo="f1.jpg",
+        quando=datetime(2023, 1, 14, 10, 30),
+        largura=4000,
+        altura=3000,
+        favorita=False,
+        lat=None,
+        lon=None,
+        cidade=None,
+        estado=None,
+        pais=None,
+        camera=None,
+        duplicata_id=None,
+        checksum="soma",
+        pessoas=(),
+    )
+
+    # (0.125, 0, 1): 0.125*4000 + 1*3000 = 3500 <= 4000; 0*3000 + 1*3000 = 3000 <= 3000 -> aceito
+    r1 = ajustar_corte(revisao, foto_grande, (0.125, 0.0, 1.0))
+    assert r1.cortes["f1"] == (0.125, 0.0, 1.0)
+    assert r1.editado is True
+
+    # (0.3, 0, 1): 0.3*4000 + 1*3000 = 4200 > 4000 -> recusado
+    try:
+        ajustar_corte(revisao, foto_grande, (0.3, 0.0, 1.0))
+        assert False, "deveria ter lancado ValueError"
+    except ValueError:
+        pass
+
+
 def test_aviso_de_resolucao() -> None:
     imagens = ImagensFalsas()
-    revisao = _revisao()
-    revisao = Revisao(
-        **{
-            **revisao.__dict__,
-            "cortes": {"f1": (0.1, 0.2, 0.5), "f2": (0.0, 0.0, 1.0), "r1": (0.0, 0.0, 1.0)},
-        }
+    revisao = _revisao(
+        cortes={"f1": (0.1, 0.2, 0.5), "f2": (0.0, 0.0, 1.0), "r1": (0.0, 0.0, 1.0)}
     )
     repo = RepositorioFalso([revisao])
     repo.fotos = {"f1": _foto("f1", largura=600, altura=400), "f2": _foto("f2"), "r1": _foto("r1")}
@@ -254,4 +335,4 @@ def test_aviso_de_resolucao() -> None:
     resposta = cliente.get("/momento/m1")
     assert resposta.status_code == 200
     corpo = resposta.text
-    assert corpo.count("resolucao baixa para impressao") == 1
+    assert corpo.count("resolução baixa para impressão") == 1
