@@ -94,10 +94,10 @@ class Immich:                                      # immich.py
     def adicionar_ao_album(self, album_id: str, ids: list[str]) -> None
 ```
 
-Rotas: `GET /users/me`; `POST /search/metadata` com `type=IMAGE`, `withExif`, `withPeople`, `size=1000`, seguindo `nextCursor`; `GET /people`; `GET /faces?id=`; `POST /search/smart`; `GET /assets/{id}/thumbnail?size=preview`; `GET /assets/{id}/original`; `GET|POST /albums`; `POST /search/metadata` com `albumIds`; `PUT /albums/{id}/assets`. Cabeçalho `x-api-key`. Variáveis: `IMMICH_URL`, `IMMICH_KEY_JOEL`, `IMMICH_KEY_ESPOSA`.
+Rotas: `GET /users/me`; `POST /search/metadata` com `type=IMAGE`, `withExif`, `withPeople`, `size=1000`, seguindo `nextPage`; `GET /people`; `GET /faces?id=`; `POST /search/smart`; `GET /assets/{id}/thumbnail?size=preview`; `GET /assets/{id}/original`; `GET|POST /albums`; `POST /search/metadata` com `albumIds`; `PUT /albums/{id}/assets`. Cabeçalho `x-api-key`. Variáveis: `IMMICH_URL`, `IMMICH_KEY_JOEL`, `IMMICH_KEY_ESPOSA`.
 
 - [ ] Escrever testes com `httpx.MockTransport`:
-  - `test_fotos_segue_cursor_ate_o_fim`: duas páginas, devolve as fotos das duas.
+  - `test_fotos_segue_paginas_ate_o_fim`: duas páginas, com `nextCursor` nulo nas duas, devolve as fotos das duas.
   - `test_fotos_ignora_outro_dono_e_lixeira`: `ownerId` diferente ou `isTrashed` não aparece.
   - `test_quando_usa_hora_local_e_none_sem_exif`: com `make`, `model` ou `timeZone`, `quando` vem de `localDateTime`; sem os três, `None`, mesmo com `dateTimeOriginal` preenchido (o Immich põe ali a data do arquivo).
   - `test_rostos_viram_fracoes`: caixa 100..300 em imagem de 1000 vira 0.1..0.3.
@@ -155,7 +155,7 @@ Regras (constantes no topo do arquivo, para calibrar com os dados reais):
 - Viagem: fotos a mais de 80 km da casa do ano, intervalo de até 36 h entre elas, mínimo de 8. Fotos sem GPS dentro do período entram na viagem.
 - O resto é agrupado por dia, com virada às 4h da manhã.
 - O dia vira momento com qualquer um: PICO (≥15 fotos e ≥3x a mediana dos dias com foto); DATA ou ANIVERSARIO (≥3 fotos; aniversário vem de `Pessoa.nascimento`); FERIADO (24, 25 e 31/12 e 01/01, ≥3 fotos); FAVORITAS (≥2).
-- Nota: `log2(n) + 4*DATA + 3*ANIVERSARIO + 3*VIAGEM + 1*FERIADO + min(favoritas, 5) + 0,5*min(pessoas com nome, 6)`. Ordem decrescente, sem limite de quantidade.
+- Nota: `log2(n) + 4*DATA + 3*ANIVERSARIO + 3*VIAGEM + 1*FERIADO + min(favoritas, 5) + 0,5*min(pessoas frequentes, 6)`. Pessoas frequentes: as 10 que aparecem em mais dias distintos na conta, tenham nome ou não. Ordem decrescente, sem limite de quantidade.
 - Título: nome da data; ou "Aniversário de X"; ou "Viagem: cidade mais frequente"; ou "Natal"/"Ano Novo"; senão cidade mais frequente; sem cidade, a data.
 
 - [ ] Testes, um por regra, com fotos geradas por uma função auxiliar `foto(...)`:
@@ -192,7 +192,7 @@ def escolher(fotos: list[Foto], q: dict[str, Qualidade], tipos: dict[str, Tipo],
 - `classificar`: 3 ou mais pessoas GRUPO; 1 ou 2 RETRATO; nenhuma: a lista em que aparece mais acima decide LUGAR ou DETALHE (empate ou ausente: LUGAR). As listas vêm de `Immich.buscar` com "paisagem ou lugar" e "detalhe de comida ou objeto", no período do momento.
 - Eliminar: lado menor abaixo de 622 px (200 dpi), nitidez < 0,1, exposição < 0,5, prints. Favorita só é eliminada pela resolução.
 - Repetidas (mesmo `duplicata_id` ou distância de dHash ≤ 10): fica a de maior nota.
-- Nota: `3*favorita + 1*(pessoa importante) + nitidez + exposicao`. Importante = pessoa com nome marcada como favorita no Immich ou entre as 10 mais frequentes.
+- Nota: `3*favorita + 1*(pessoa importante) + nitidez + exposicao`. Importante = pessoa favorita no Immich ou entre as 10 que aparecem em mais dias, tenha nome ou não.
 - Escolha gulosa: a cada passo, maior nota com -1,5 por foto já escolhida do mesmo tipo e -1 se estiver a menos de 10 min de uma escolhida.
 
 - [ ] Testes:

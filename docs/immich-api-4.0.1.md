@@ -6,9 +6,9 @@ Fonte: `open-api/immich-openapi-specs.json` e `server/src/services/metadata.serv
 `{"id": "u1", "name": "Teste"}`
 
 ## POST /search/metadata
-Pedido: `{"type": "IMAGE", "withExif": true, "withPeople": true, "size": 1000}`; próxima página: o mesmo corpo mais `"cursor": "<nextCursor>"`. Para um álbum: `{"albumIds": ["al1"], "size": 1000}`, também paginado.
+Pedido: `{"type": "IMAGE", "withExif": true, "withPeople": true, "size": 1000}`; próxima página: o mesmo corpo mais `"page": <nextPage como inteiro>`, até `nextPage` ser nulo. Com estes filtros `nextCursor` vem **sempre nulo**, mesmo havendo mais páginas: não usar (conferido no servidor real em 27/12/2026). Para um álbum: `{"albumIds": ["al1"], "size": 1000}`, também paginado.
 
-Resposta (as fotos ficam em `assets.items` e o cursor em `assets.nextCursor`):
+Resposta (as fotos ficam em `assets.items`; `assets.nextPage` é texto, ex.: `"2"`, ou nulo):
 ```json
 {"assets": {"count": 1, "nextCursor": null, "nextPage": null, "items": [{
   "id": "f1", "ownerId": "u1", "type": "IMAGE", "originalFileName": "IMG_0001.jpg",
