@@ -1,0 +1,8 @@
+.env
+dados/
+.venv/
+__pycache__/
+.router/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
