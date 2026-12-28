@@ -14,12 +14,17 @@
 {% for item in itens %}
   {% set revisao = item.revisao %}
   {% set capa = item.capa %}
-  <article class="card">
+  {% set estadoAtual = revisao.estado.value %}
+  <article class="card" data-estado-atual="{{ estadoAtual }}">
     {% if capa %}
-      <img class="capa" src="{{ request.url_for('ver_foto', foto_id=capa.id) }}" loading="lazy" alt="{{ capa.nome_arquivo }}">
+      <a class="capa-link" href="{{ request.url_for('ver_momento', momento_id=revisao.id) }}">
+        <img class="capa" src="{{ request.url_for('ver_foto', foto_id=capa.id) }}" loading="lazy" alt="{{ capa.nome_arquivo }}">
+      </a>
     {% endif %}
     <div class="card-conteudo">
-      <h2 class="titulo">{{ revisao.titulo }}</h2>
+      <a class="titulo-link" href="{{ request.url_for('ver_momento', momento_id=revisao.id) }}">
+        <h2 class="titulo">{{ revisao.titulo }}</h2>
+      </a>
       {% set meses = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"] %}
 {% if revisao.inicio.date() == revisao.fim.date() %}
 <p class="periodo">{{ revisao.inicio.day }} {{ meses[revisao.inicio.month - 1] }} {{ revisao.inicio.year }}</p>
@@ -28,11 +33,12 @@
 {% endif %}
       {% if revisao.motivos %}<p class="motivos">{{ revisao.motivos|join(", ") }}</p>{% endif %}
       <p class="total">{{ revisao.total_fotos }} fotos</p>
+      <p class="estado-texto">{% if estadoAtual == "aprovado" %}Aprovado{% elif estadoAtual == "descartado" %}Descartado{% else %}Novo{% endif %}</p>
       {% if revisao.repetido_em %}<p class="conta">também na conta de {{ revisao.repetido_em }}</p>{% endif %}
       {% if item.sem_local %}<p class="falta-local">falta local</p>{% endif %}
       <div class="botoes-card">
-        <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}">Aprovar</button>
-        <button type="button" data-estado="descartado" data-momento="{{ revisao.id }}">Descartar</button>
+        <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}" class="botao-estado{% if estadoAtual == 'aprovado' %} ativo{% endif %}">Aprovar</button>
+        <button type="button" data-estado="descartado" data-momento="{{ revisao.id }}" class="botao-estado{% if estadoAtual == 'descartado' %} ativo{% endif %}">Descartar</button>
       </div>
     </div>
     <a class="abrir" href="{{ request.url_for('ver_momento', momento_id=revisao.id) }}">abrir momento</a>

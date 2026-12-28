@@ -48,35 +48,59 @@ async function enviarAcao(caminho, corpo) {
   }
 }
 
-function atualizarContagem(estado, delta) {
-  const seletor = {
+function filtroSeletor(estado) {
+  return {
     novo: ".filtro[href*='estado=novo']",
     aprovado: ".filtro[href*='estado=aprovado']",
     descartado: ".filtro[href*='estado=descartado']",
   }[estado];
-  const el = document.querySelector(seletor);
-  if (!el) return;
+}
+
+function textoEstado(estado) {
+  return { novo: "Novo", aprovado: "Aprovado", descartado: "Descartado" }[estado] ?? estado;
+}
+
+function atualizarNumero(el, delta) {
   const texto = el.textContent;
-  const novo = (texto.match(/\((\d+)\)/)?.[1] || 0) + delta;
-  el.textContent = texto.replace(/\(\d+\)/, `(${novo})`);
+  const atual = parseInt(texto.match(/\((\d+)\)/)?.[1] || 0, 10);
+  el.textContent = texto.replace(/\(\d+\)/, `(${atual + delta})`);
+}
+
+function atualizarContagem(anterior, seguinte) {
+  if (anterior) {
+    const el = document.querySelector(filtroSeletor(anterior));
+    if (el) atualizarNumero(el, -1);
+  }
+  const el = document.querySelector(filtroSeletor(seguinte));
+  if (el) atualizarNumero(el, +1);
+}
+
+function sincronizarBotoesEstado(card, estadoAtual) {
+  if (!card) return;
+  card.dataset.estadoAtual = estadoAtual;
+  const texto = card.querySelector(".estado-texto");
+  if (texto) texto.textContent = textoEstado(estadoAtual);
+  card.querySelectorAll("button[data-estado]").forEach((botao) => {
+    botao.classList.toggle("ativo", botao.dataset.estado === estadoAtual);
+  });
 }
 
 function initLista() {
   document.querySelectorAll("button[data-estado]").forEach((botao) => {
     botao.addEventListener("click", async () => {
       const momento = botao.dataset.momento;
-      const estado = botao.dataset.estado;
+      const estadoSeguinte = botao.dataset.estado;
+      const card = botao.closest(".card");
+      const estadoAnterior = card ? card.dataset.estadoAtual : null;
+      if (estadoAnterior === estadoSeguinte) {
+        return;
+      }
       try {
-        await enviarAcao(`/momento/${momento}/estado`, { estado });
-        const card = botao.closest(".card");
-        if (card) card.style.opacity = "0.5";
-        if (estado === "aprovado") {
-          atualizarContagem("aprovado", 1);
-          atualizarContagem("novo", -1);
-        } else if (estado === "descartado") {
-          atualizarContagem("descartado", 1);
-          atualizarContagem("novo", -1);
+        await enviarAcao(`/momento/${momento}/estado`, { estado: estadoSeguinte });
+        if (card) {
+          sincronizarBotoesEstado(card, estadoSeguinte);
         }
+        atualizarContagem(estadoAnterior, estadoSeguinte);
       } catch {
         // erro ja mostrado
       }
@@ -86,6 +110,55 @@ function initLista() {
 
 function $foto(fotoId, seletor) {
   return document.querySelector(`${seletor}[data-foto-id="${fotoId}"]`);
+}
+
+function initTrocar(momento, sai) {
+  const jaAberta = document.querySelector(".troca-panel");
+  if (jaAberta) {
+    jaAberta.remove();
+    return;
+  }
+  const panel = document.createElement("div");
+  panel.className = "troca-panel";
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("role", "dialog");
+
+  const fechar = document.createElement("button");
+  fechar.type = "button";
+  fechar.className = "fechar";
+  fechar.textContent = "Fechar";
+  fechar.addEventListener("click", () => panel.remove());
+  panel.appendChild(fechar);
+
+  const titulo = document.createElement("p");
+  titulo.className = "titulo";
+  titulo.textContent = "Toque na foto que entra";
+  panel.appendChild(titulo);
+
+  const lista = document.createElement("div");
+  lista.className = "lista";
+  document.querySelectorAll(".reserva img").forEach((img) => {
+    const copia = document.createElement("img");
+    copia.src = img.src;
+    copia.alt = img.alt ?? "";
+    copia.dataset.fotoId = img.dataset.fotoId;
+    copia.addEventListener("click", async () => {
+      try {
+        await enviarAcao(`/momento/${momento}/trocar`, { sai, entra: copia.dataset.fotoId });
+        panel.remove();
+        location.reload();
+      } catch {
+        // erro ja mostrado
+      }
+    });
+    lista.appendChild(copia);
+  });
+  panel.appendChild(lista);
+
+  panel.addEventListener("click", (ev) => {
+    if (ev.target === panel) panel.remove();
+  });
+  document.body.appendChild(panel);
 }
 
 function initMomento() {
@@ -112,6 +185,13 @@ function initMomento() {
         const img = $foto(fotoId, "img.foto-polaroid");
         if (img && resposta && resposta.versoes) {
           img.src = `/polaroid/${momento}/${fotoId}?v=${resposta.versoes[fotoId]}`;
+        }
+        const artigo = $foto(fotoId, "article.polaroid");
+        const semLocal = Array.isArray(resposta?.sem_local) ? resposta.sem_local : [];
+        if (!semLocal.includes(fotoId)) {
+          const aviso = artigo ? artigo.querySelector(".falta-local") : null;
+          if (aviso) aviso.remove();
+          if (artigo) artigo.classList.remove("sem-local");
         }
       } catch {
         // mensagem ja mostrada por enviarAcao; texto digitado mantido no textarea
@@ -144,68 +224,21 @@ function initMomento() {
   document.querySelectorAll("button.trocar").forEach((botao) => {
     botao.addEventListener("click", (e) => {
       e.stopPropagation();
-      const sai = botao.dataset.sai;
-      const jaAberta = document.querySelector(".tira-selecao");
-      if (jaAberta) {
-        jaAberta.remove();
-        return;
-      }
-      const div = document.createElement("div");
-      div.className = "tira-selecao";
-      div.style.position = "fixed";
-      div.style.inset = "0";
-      div.style.background = "rgba(0,0,0,0.6)";
-      div.style.display = "flex";
-      div.style.flexDirection = "column";
-      div.style.zIndex = "40";
-      const fechar = document.createElement("button");
-      fechar.textContent = "Fechar";
-      fechar.style.alignSelf = "flex-end";
-      fechar.style.margin = "12px";
-      fechar.addEventListener("click", () => div.remove());
-      div.appendChild(fechar);
-      const lista = document.createElement("div");
-      lista.style.padding = "12px";
-      lista.style.overflowY = "auto";
-      lista.style.flex = "1";
-      const t = document.createElement("p");
-      t.textContent = "Toque na reserva que entra";
-      t.style.margin = "0 0 8px 0";
-      t.style.fontWeight = "bold";
-      lista.appendChild(t);
-      document.querySelectorAll(".reserva img").forEach((img) => {
-        const copia = document.createElement("img");
-        copia.src = img.src;
-        copia.style.width = "90px";
-        copia.style.height = "90px";
-        copia.style.objectFit = "cover";
-        copia.style.margin = "6px";
-        copia.style.borderRadius = "4px";
-        copia.dataset.fotoId = img.dataset.fotoId;
-        copia.addEventListener("click", async () => {
-          try {
-            await enviarAcao(`/momento/${momento}/trocar`, { sai, entra: copia.dataset.fotoId });
-            div.remove();
-            location.reload();
-          } catch {
-            // erro ja mostrado
-          }
-        });
-        lista.appendChild(copia);
-      });
-      div.appendChild(lista);
-      div.addEventListener("click", (ev) => {
-        if (ev.target === div) div.remove();
-      });
-      document.body.appendChild(div);
+      initTrocar(momento, botao.dataset.sai);
     });
   });
 
   document.querySelectorAll("button[data-estado]").forEach((botao) => {
     botao.addEventListener("click", async () => {
       try {
-        await enviarAcao(`/momento/${momento}/estado`, { estado: botao.dataset.estado });
-        location.reload();
+        const resposta = await enviarAcao(`/momento/${momento}/estado`, {
+          estado: botao.dataset.estado,
+        });
+        if (resposta && resposta.proximo) {
+          location.href = `/momento/${resposta.proximo}`;
+        } else {
+          location.href = "/";
+        }
       } catch {
         // erro ja mostrado
       }
@@ -253,87 +286,111 @@ function initMomento() {
   }
 
   const modal = document.getElementById("modal-corte");
-  const imagemCorte = document.getElementById("corte-imagem");
+  const containerCorte = document.getElementById("corte-imagem");
+  const fotoCorte = document.getElementById("corte-foto");
   const quadrado = document.getElementById("corte-quadrado");
   const entradaTamanho = document.getElementById("corte-tamanho");
   const erroCorte = document.getElementById("corte-erro");
   let fotoEmEdicao = null;
-  let escalaCorte = 1;
-  let offsetXCorte = 0;
-  let offsetYCorte = 0;
-  let larguraImgCorte = 0;
-  let alturaImgCorte = 0;
+  let estadoCorte = null;
+
+  function desenhar() {
+    if (!estadoCorte || !quadrado || !containerCorte) return;
+    const rect = containerCorte.getBoundingClientRect();
+    const L = rect.width;
+    const A = rect.height;
+    const minDim = Math.min(L, A);
+    const { x, y, lado } = estadoCorte;
+    const S = lado * minDim;
+    const maxX = Math.max(0, 1 - S / L);
+    const maxY = Math.max(0, 1 - S / A);
+    const xClamped = Math.max(0, Math.min(maxX, x));
+    const yClamped = Math.max(0, Math.min(maxY, y));
+    estadoCorte.x = xClamped;
+    estadoCorte.y = yClamped;
+    quadrado.style.position = "absolute";
+    quadrado.style.left = `${xClamped * L}px`;
+    quadrado.style.top = `${yClamped * A}px`;
+    quadrado.style.width = `${S}px`;
+    quadrado.style.height = `${S}px`;
+  }
+
+  function redesenharAjustandoCentro() {
+    if (!estadoCorte || !quadrado || !containerCorte) return;
+    const rect = containerCorte.getBoundingClientRect();
+    const L = rect.width;
+    const A = rect.height;
+    const minDim = Math.min(L, A);
+    const SAtual = estadoCorte.lado * minDim;
+    const cx = estadoCorte.x + SAtual / (2 * L);
+    const cy = estadoCorte.y + SAtual / (2 * A);
+    const ladoNovo = parseFloat(entradaTamanho.value) / 100;
+    const SNovo = ladoNovo * minDim;
+    estadoCorte.lado = ladoNovo;
+    estadoCorte.x = Math.max(0, Math.min(1 - SNovo / L, cx - SNovo / (2 * L)));
+    estadoCorte.y = Math.max(0, Math.min(1 - SNovo / A, cy - SNovo / (2 * A)));
+    desenhar();
+  }
 
   document.querySelectorAll("button.ajustar-corte").forEach((botao) => {
     botao.addEventListener("click", () => {
       const fotoId = botao.dataset.fotoId;
       const artigo = botao.closest("article.polaroid");
       fotoEmEdicao = fotoId;
-      if (imagemCorte && artigo) {
-        const img = artigo.querySelector("img.foto-polaroid");
-        if (img) {
-          imagemCorte.src = `/foto/${fotoId}`;
-        }
+      estadoCorte = null;
+      if (imagemCorteDisponivel() && artigo) {
+        const x = parseFloat(artigo.dataset.corteX ?? "0");
+        const y = parseFloat(artigo.dataset.corteY ?? "0");
+        const lado = parseFloat(artigo.dataset.corteLado ?? "1");
+        estadoCorte = { x, y, lado };
+        fotoCorte.src = `/foto/${fotoId}`;
       }
-      if (entradaTamanho && artigo) {
-        entradaTamanho.value = artigo.dataset.corteLado ? Math.round(parseFloat(artigo.dataset.corteLado) * 100) : 100;
+      if (entradaTamanho && estadoCorte) {
+        entradaTamanho.value = Math.round(estadoCorte.lado * 100);
       }
       if (modal) modal.hidden = false;
       if (erroCorte) erroCorte.hidden = true;
+      if (estadoCorte && fotoCorte && fotoCorte.complete) {
+        desenhar();
+      }
     });
   });
 
-  function atualizarQuadrado() {
-    if (!quadrado || !imagemCorte || !entradaTamanho) return;
-    const rect = imagemCorte.getBoundingClientRect();
-    const lado = parseFloat(entradaTamanho.value) / 100;
-    const ladoPx = Math.min(larguraImgCorte, alturaImgCorte) * lado * escalaCorte;
-    quadrado.style.left = `${offsetXCorte}px`;
-    quadrado.style.top = `${offsetYCorte}px`;
-    quadrado.style.width = `${ladoPx}px`;
-    quadrado.style.height = `${ladoPx}px`;
+  if (fotoCorte) {
+    fotoCorte.addEventListener("load", () => {
+      desenhar();
+    });
   }
 
-  if (imagemCorte) {
-    imagemCorte.addEventListener("load", () => {
-      const rect = imagemCorte.getBoundingClientRect();
-      larguraImgCorte = imagemCorte.naturalWidth || imagemCorte.clientWidth;
-      alturaImgCorte = imagemCorte.naturalHeight || imagemCorte.clientHeight;
-      const escalaX = rect.width / larguraImgCorte;
-      const escalaY = rect.height / alturaImgCorte;
-      escalaCorte = Math.min(escalaX, escalaY);
-      offsetXCorte = (rect.width - larguraImgCorte * escalaCorte) / 2;
-      offsetYCorte = (rect.height - alturaImgCorte * escalaCorte) / 2;
-      atualizarQuadrado();
-    });
-
-    imagemCorte.addEventListener("pointerdown", (e) => {
-      if (!fotoEmEdicao) return;
-      const rect = imagemCorte.getBoundingClientRect();
-      const lado = parseFloat(entradaTamanho.value) / 100;
-      const ladoPx = Math.min(larguraImgCorte, alturaImgCorte) * lado * escalaCorte;
-      const maxX = rect.width - ladoPx;
-      const maxY = rect.height - ladoPx;
-      let xAtual = Math.max(0, Math.min(maxX, parseFloat(quadrado.style.left) || 0));
-      let yAtual = Math.max(0, Math.min(maxY, parseFloat(quadrado.style.top) || 0));
+  const areaCorte = document.querySelector(".corte-visual");
+  if (areaCorte && quadrado) {
+    areaCorte.addEventListener("pointerdown", (e) => {
+      if (!estadoCorte) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      const qRect = quadrado.getBoundingClientRect();
+      const offsetX = e.clientX - qRect.left;
+      const offsetY = e.clientY - qRect.top;
 
       const mover = (ev) => {
-        let x = ev.clientX - rect.left - ladoPx / 2;
-        let y = ev.clientY - rect.top - ladoPx / 2;
-        x = Math.max(0, Math.min(maxX, x));
-        y = Math.max(0, Math.min(maxY, y));
-        xAtual = x;
-        yAtual = y;
-        quadrado.style.left = `${x}px`;
-        quadrado.style.top = `${y}px`;
+        const cr = containerCorte.getBoundingClientRect();
+        const L = cr.width;
+        const A = cr.height;
+        const S = quadrado.offsetWidth || 0;
+        let x = ev.clientX - cr.left - offsetX;
+        let y = ev.clientY - cr.top - offsetY;
+        x = Math.max(0, Math.min(cr.width - S, x));
+        y = Math.max(0, Math.min(cr.height - S, y));
+        estadoCorte.x = x / L;
+        estadoCorte.y = y / A;
+        desenhar();
       };
 
       const parar = () => {
         document.removeEventListener("pointermove", mover);
         document.removeEventListener("pointerup", parar);
         document.removeEventListener("pointercancel", parar);
-        quadrado.style.left = `${xAtual}px`;
-        quadrado.style.top = `${yAtual}px`;
+        e.currentTarget.releasePointerCapture(e.pointerId);
       };
 
       document.addEventListener("pointermove", mover);
@@ -342,28 +399,56 @@ function initMomento() {
     });
   }
 
+  if (entradaTamanho) {
+    entradaTamanho.addEventListener("input", () => {
+      redesenharAjustandoCentro();
+      desenhar();
+    });
+  }
+
+  window.addEventListener("resize", desenhar);
+
   document.getElementById("corte-fechar").addEventListener("click", () => {
     if (modal) modal.hidden = true;
     fotoEmEdicao = null;
+    estadoCorte = null;
   });
 
   document.getElementById("corte-salvar").addEventListener("click", async () => {
-    if (!fotoEmEdicao) return;
+    if (!fotoEmEdicao || !estadoCorte || !quadrado || !containerCorte) return;
     try {
-      const x = parseFloat(quadrado.style.left) / (larguraImgCorte * escalaCorte);
-      const y = parseFloat(quadrado.style.top) / (alturaImgCorte * escalaCorte);
-      const lado = parseFloat(entradaTamanho.value) / 100;
-      await enviarAcao(`/momento/${momento}/corte`, {
+      const rect = containerCorte.getBoundingClientRect();
+      const L = rect.width;
+      const A = rect.height;
+      const S = quadrado.offsetWidth || 0;
+      const x = parseFloat(quadrado.style.left) / L;
+      const y = parseFloat(quadrado.style.top) / A;
+      const lado = S / Math.min(L, A);
+      const resposta = await enviarAcao(`/momento/${momento}/corte`, {
         foto_id: fotoEmEdicao,
         corte: [x, y, lado],
       });
       if (modal) modal.hidden = true;
-      location.reload();
+      const img = $foto(fotoEmEdicao, "img.foto-polaroid");
+      if (img && resposta && resposta.versoes) {
+        img.src = `/polaroid/${momento}/${fotoEmEdicao}?v=${resposta.versoes[fotoEmEdicao]}`;
+      }
+      const artigo = $foto(fotoEmEdicao, "article.polaroid");
+      if (artigo) {
+        artigo.dataset.corteX = String(x);
+        artigo.dataset.corteY = String(y);
+        artigo.dataset.corteLado = String(lado);
+      }
     } catch {
       // mensagem ja mostrada
     }
     fotoEmEdicao = null;
+    estadoCorte = null;
   });
+}
+
+function imagemCorteDisponivel() {
+  return document.getElementById("corte-foto") !== null;
 }
 
 document.addEventListener("DOMContentLoaded", () => {

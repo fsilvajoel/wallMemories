@@ -190,9 +190,23 @@ def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI:
         else:
             raise ValueError(f"ação desconhecida: {acao!r}")
         repo.salvar_revisao(revisao)
-        return JSONResponse(_revisao_para_json(revisao))
+        dados = _revisao_para_json(revisao)
+        if acao == "estado":
+            dados["proximo"] = _proximo_momento(repo, momento_id)
+        return JSONResponse(dados)
 
     return app
+
+
+def _proximo_momento(repo: Repositorio, momento_id: str) -> str | None:
+    todos = list(repo.revisoes())
+    for indice, item in enumerate(todos):
+        if item.id == momento_id:
+            for candidato in todos[indice + 1 :]:
+                if candidato.estado == Estado.NOVO:
+                    return candidato.id
+            break
+    return None
 
 
 def _em_alguma_revisao(repo: Repositorio, foto_id: str) -> bool:
