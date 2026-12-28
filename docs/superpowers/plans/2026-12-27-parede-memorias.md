@@ -262,7 +262,7 @@ def tirar(r: Revisao, foto_id: str) -> Revisao              # escolhida vai para
 def incluir(r: Revisao, foto_id: str) -> Revisao            # reserva vai para o fim das escolhidas
 def editar_legenda(r: Revisao, foto_id: str, texto: str) -> Revisao   # também tira de sem_local
 def editar_titulo(r: Revisao, titulo: str) -> Revisao
-def ajustar_corte(r: Revisao, foto_id: str, corte: CorteXYL) -> Revisao
+def ajustar_corte(r: Revisao, foto: Foto, corte: CorteXYL) -> Revisao   # precisa das medidas: lado é fração do lado MENOR
 def mudar_estado(r: Revisao, estado: Estado) -> Revisao
 # web.py
 def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI
