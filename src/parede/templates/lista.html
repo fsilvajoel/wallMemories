@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block pagina %}lista{% endblock %}
+{% block conteudo %}
+<header class="cabecalho">
+  <h1>Parede de memorias</h1>
+</header>
+<div class="filtros">
+  <a class="filtro{% if filtro is none %} ativo{% endif %}" href="{{ request.url_for('listar') }}">Todos ({{ contagens['novo'] + contagens['aprovado'] + contagens['descartado'] }})</a>
+  <a class="filtro{% if filtro == 'novo' %} ativo{% endif %}" href="{{ request.url_for('listar') }}?estado=novo">Novos ({{ contagens['novo'] }})</a>
+  <a class="filtro{% if filtro == 'aprovado' %} ativo{% endif %}" href="{{ request.url_for('listar') }}?estado=aprovado">Aprovados ({{ contagens['aprovado'] }})</a>
+  <a class="filtro{% if filtro == 'descartado' %} ativo{% endif %}" href="{{ request.url_for('listar') }}?estado=descartado">Descartados ({{ contagens['descartado'] }})</a>
+</div>
+<section class="lista">
+{% for item in itens %}
+  {% set revisao = item.revisao %}
+  {% set capa = item.capa %}
+  <article class="card">
+    {% if capa %}
+      <img class="capa" src="{{ request.url_for('ver_foto', foto_id=capa.id) }}" loading="lazy" alt="{{ capa.nome_arquivo }}">
+    {% endif %}
+    <div class="card-conteudo">
+      <h2 class="titulo">{{ revisao.titulo }}</h2>
+      <p class="periodo">{{ revisao.inicio.day }}/{{ revisao.inicio.month }} - {{ revisao.fim.day }}/{{ revisao.fim.month }}</p>
+      {% if revisao.motivos %}<p class="motivos">{{ revisao.motivos|join(", ") }}</p>{% endif %}
+      <p class="total">{{ revisao.total_fotos }} fotos</p>
+      {% if revisao.repetido_em %}<p class="conta">tambem na conta de {{ revisao.repetido_em }}</p>{% endif %}
+      {% if item.sem_local %}<p class="falta-local">falta local</p>{% endif %}
+      <div class="botoes-card">
+        <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}">Aprovar</button>
+        <button type="button" data-estado="descartado" data-momento="{{ revisao.id }}">Descartar</button>
+      </div>
+    </div>
+    <a class="abrir" href="{{ request.url_for('ver_momento', momento_id=revisao.id) }}">abrir momento</a>
+  </article>
+{% endfor %}
+</section>
+{% endblock %}

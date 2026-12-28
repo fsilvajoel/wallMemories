@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block pagina %}momento{% endblock %}
+{% block conteudo %}
+<header class="cabecalho">
+  <a href="{{ request.url_for('listar') }}">&larr; lista</a>
+  <h1 class="titulo-momento">{{ revisao.titulo }}</h1>
+  <p class="periodo">{{ revisao.inicio.day }}/{{ revisao.inicio.month }} - {{ revisao.fim.day }}/{{ revisao.fim.month }}</p>
+  {% if revisao.motivos %}<p class="motivos">{{ revisao.motivos|join(", ") }}</p>{% endif %}
+  <p class="estado-texto">estado: {{ revisao.estado.value }}</p>
+</header>
+
+{% if proximo %}
+<p class="proximo"><a href="{{ request.url_for('ver_momento', momento_id=proximo) }}">proximo momento</a></p>
+{% endif %}
+
+<h2>Escolhidas</h2>
+<div class="grid-p">
+{% for foto_id in revisao.escolhidas %}
+  {% set f = fotos.get(foto_id) %}
+  {% set aviso = avisos[foto_id] %}
+  <article class="polaroid{% if foto_id in revisao.sem_local %} sem-local{% endif %}" data-foto-id="{{ foto_id }}"
+           data-corte-x="{{ corte[0] if corte else 0 }}" data-corte-y="{{ corte[1] if corte else 0 }}" data-corte-lado="{{ corte[2] if corte else 1 }}">
+    {% if f %}
+      <img class="foto-polaroid" src="{{ request.url_for('ver_polaroid', momento_id=revisao.id, foto_id=foto_id) }}?v={{ versoes[foto_id] }}"
+           loading="lazy" alt="{{ f.nome_arquivo }}">
+    {% endif %}
+    {% if foto_id in revisao.sem_local %}<p class="falta-local">falta local</p>{% endif %}
+    {% if aviso %}<p class="aviso-resolucao">resolucao baixa para impressao</p>{% endif %}
+    <textarea class="legenda" rows="2" data-foto-id="{{ foto_id }}">{{ revisao.legendas.get(foto_id, "") }}</textarea>
+    <button type="button" class="salvar-legenda" data-foto-id="{{ foto_id }}">Salvar legenda</button>
+    <span class="status-salvo" data-foto-id="{{ foto_id }}" hidden>Salvo</span>
+    <div class="acoes">
+      {% if revisao.reservas %}
+        <button type="button" class="trocar" data-sai="{{ foto_id }}" data-entra="{{ revisao.reservas[0] }}">Trocar</button>
+      {% endif %}
+      <button type="button" class="tirar" data-foto-id="{{ foto_id }}">Tirar</button>
+      <button type="button" class="ajustar-corte" data-foto-id="{{ foto_id }}">Ajustar corte</button>
+    </div>
+  </article>
+{% endfor %}
+</div>
+
+<h2>Reservas</h2>
+<div class="tira">
+{% for foto_id in revisao.reservas %}
+  {% set f = fotos.get(foto_id) %}
+  {% if f %}
+    <figure class="reserva">
+      <img src="{{ request.url_for('ver_foto', foto_id=foto_id) }}" loading="lazy" alt="{{ f.nome_arquivo }}">
+      <button type="button" class="incluir" data-foto-id="{{ foto_id }}">Incluir</button>
+    </figure>
+  {% endif %}
+{% endfor %}
+</div>
+
+<footer class="barra">
+  <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}">Aprovar momento</button>
+  <button type="button" data-estado="descartado" data-momento="{{ revisao.id }}">Descartar momento</button>
+  {% if proximo %}<a class="texto" href="{{ request.url_for('ver_momento', momento_id=proximo) }}">Proximo momento</a>{% endif %}
+</footer>
+
+<div class="modal" id="modal-corte" hidden>
+  <div class="modal-conteudo">
+    <h3>Ajuste de corte</h3>
+    <div class="corte-visual">
+      <img id="corte-imagem" src="" loading="lazy" alt="foto para ajuste de corte">
+      <div id="corte-quadrado"></div>
+    </div>
+    <div class="controles-corte">
+      <label>x <input type="number" id="corte-x" step="0.01" min="0" max="1"></label>
+      <label>y <input type="number" id="corte-y" step="0.01" min="0" max="1"></label>
+      <label>lado <input type="number" id="corte-lado" step="0.01" min="0" max="1"></label>
+    </div>
+    <div id="corte-erro" class="erro"></div>
+    <div class="botoes-modal">
+      <button type="button" id="corte-salvar">Salvar corte</button>
+      <button type="button" id="corte-fechar">Fechar</button>
+    </div>
+  </div>
+</div>
+{% endblock %}

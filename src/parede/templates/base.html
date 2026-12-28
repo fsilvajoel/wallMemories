@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titulo %}Parede de memorias{% endblock %}</title>
+<link rel="preload" as="font" href="/fontes/Caveat.ttf" type="font/ttf">
+<link rel="stylesheet" href="{{ request.url_for('static', path='app.css') }}">
+</head>
+<body data-pagina="{% block pagina %}inicio{% endblock %}">
+<div id="erro" hidden></div>
+{% block conteudo %}{% endblock %}
+<script type="module" src="{{ request.url_for('static', path='app.js') }}"></script>
+</body>
+</html>
