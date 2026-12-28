@@ -12,6 +12,7 @@
 
 ## Global Constraints
 
+- Formato da API: `docs/immich-api-4.0.1.md`, literal, sem nomes alternativos.
 - Immich 4.0.1, só pela API oficial. Nunca chamar rota `DELETE`, nem alterar mídia.
 - Permissões da chave: `user.read`, `asset.read`, `asset.view`, `asset.download`, `person.read`, `face.read`, `album.read`, `album.create`, `albumAsset.create`.
 - `.env` e `dados/` fora do git. Nenhuma foto, nome, data ou local real em teste, commit ou pedido a worker (os modelos grátis podem guardar prompts): testes só com dados sintéticos.
@@ -98,7 +99,7 @@ Rotas: `GET /users/me`; `POST /search/metadata` com `type=IMAGE`, `withExif`, `w
 - [ ] Escrever testes com `httpx.MockTransport`:
   - `test_fotos_segue_cursor_ate_o_fim`: duas páginas, devolve as fotos das duas.
   - `test_fotos_ignora_outro_dono_e_lixeira`: `ownerId` diferente ou `isTrashed` não aparece.
-  - `test_quando_usa_hora_local_e_none_sem_exif`: com `dateTimeOriginal`, `quando` vem de `localDateTime`; sem ele, `None`.
+  - `test_quando_usa_hora_local_e_none_sem_exif`: com `make`, `model` ou `timeZone`, `quando` vem de `localDateTime`; sem os três, `None`, mesmo com `dateTimeOriginal` preenchido (o Immich põe ali a data do arquivo).
   - `test_rostos_viram_fracoes`: caixa 100..300 em imagem de 1000 vira 0.1..0.3.
   - `test_erro_401_diz_qual_variavel_conferir`: a mensagem cita `IMMICH_KEY_JOEL` e não contém a chave.
 - [ ] Rodar e ver falhar; implementar; rodar a validação; commit `feat: cliente do Immich e base do projeto`.
