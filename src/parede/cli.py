@@ -14,6 +14,8 @@ from .web import criar_app
 
 RAIZ = Path(__file__).resolve().parent.parent.parent
 _CONTAS = ("joel", "esposa")
+# Uma porta por conta: as duas páginas ficam no ar ao mesmo tempo, sem se misturar.
+_PORTAS = {"joel": 8090, "esposa": 8091}
 
 
 def _outros_bancos(conta_nome: str) -> dict[str, Banco]:
@@ -85,10 +87,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.comando == "revisar":
         app = criar_app(banco, ImagensImmich(immich, banco, conta))
-        print("revisar: http://0.0.0.0:8090/")
+        porta = _PORTAS[conta.nome]
+        print(f"revisar: http://0.0.0.0:{porta}/")
         import uvicorn
 
-        uvicorn.run(app, host="0.0.0.0", port=8090)
+        uvicorn.run(app, host="0.0.0.0", port=porta)
         return 0
 
     if args.comando == "entregar":

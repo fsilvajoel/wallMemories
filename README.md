@@ -11,7 +11,7 @@ O programa funciona em quatro etapas:
    recuperando a data mais confiável (EXIF ou nome do arquivo).
 2. `analisar` — detecta momentos importantes, mede a qualidade de cada foto e
    cria uma revisão com as 4 escolhidas e até 8 reservas de cada momento.
-3. `revisar` — sobe uma página web na rede local (porta 8090) para revisar,
+3. `revisar` — sobe uma página web na rede local (porta 8090 para `joel`, 8091 para `esposa`) para revisar,
    editar legendas, ajustar cortes, aprovar ou descartar momentos pelo celular.
 4. `entregar` — baixa os originais aprovados, gera as Polaroids (JPEG 95, 300
    dpi) e publica as fotos em um álbum do Immich.

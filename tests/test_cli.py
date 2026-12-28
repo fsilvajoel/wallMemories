@@ -137,3 +137,16 @@ def test_entregar_sem_falhas_retorna_codigo_0(monkeypatch) -> None:
 def test_comando_inexistente_erro() -> None:
     with pytest.raises(SystemExit):
         main(["comando-inexistente", "--conta", "joel"])
+
+
+@pytest.mark.parametrize(("nome", "porta"), [("joel", 8090), ("esposa", 8091)])
+def test_revisar_usa_uma_porta_por_conta(
+    nome: str, porta: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    conta = Conta(nome=nome, url="http://immich.local:2283", chave="sintetica", pasta=tmp_path / nome)
+    monkeypatch.setattr("parede.cli.carregar_conta", lambda _: conta)
+    portas: list[int] = []
+    monkeypatch.setattr("uvicorn.run", lambda _app, host, port: portas.append(port))
+    assert main(["revisar", "--conta", nome]) == 0
+    assert portas == [porta]
+    assert (tmp_path / nome / "parede.db").is_file()
