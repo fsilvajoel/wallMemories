@@ -173,3 +173,23 @@ def test_classificar_grupo_retrato_lugar_detalhe() -> None:
     assert (
         classificar(_foto("x", pessoas=()), [], []) == Tipo.LUGAR
     )
+
+
+def test_objeto_perde_para_gente_do_mesmo_instante() -> None:
+    hora = datetime(2023, 1, 14, 10, 0)
+    fotos = [_foto(f"p{i}", quando=hora, pessoas=("p1",)) for i in range(4)] + [_foto("lata", quando=hora)]
+    codigos = [0x0, 0xFFFFFFFFFFFFFFFF, 0xAAAAAAAAAAAAAAAA, 0x5555555555555555, 0x00000000FFFFFFFF]
+    q = {f.id: Qualidade(0.9, 0.9, c) for f, c in zip(fotos, codigos, strict=True)}
+    tipos = {f.id: Tipo.RETRATO if f.pessoas else Tipo.DETALHE for f in fotos}
+    assert "lata" not in escolher(fotos, q, tipos, set()).escolhidas
+
+
+def test_pose_parecida_perde_para_foto_diferente() -> None:
+    fotos = [_foto(i, pessoas=("p1",)) for i in ("a", "a_parecida", "b")]
+    q = {
+        "a": Qualidade(1.0, 1.0, 0x0),
+        "a_parecida": Qualidade(0.9, 1.0, 0x7FFF),  # 15 bits de distância
+        "b": Qualidade(0.5, 0.9, 0xFFFFFFFFFFFFFFFF),
+    }
+    tipos = {f.id: Tipo.RETRATO for f in fotos}
+    assert escolher(fotos, q, tipos, set(), n=2).escolhidas == ("a", "b")

@@ -7,6 +7,14 @@ from enum import StrEnum
 from .qualidade import Qualidade
 from .tipos import Foto
 
+# Pesos calibrados com fotos reais: lembrança é gente; objeto só entra na falta de opção.
+PESO_PESSOAS = 1.0
+PESO_DETALHE = -2.5
+PESO_MESMO_TIPO = -1.5
+PESO_MESMO_INSTANTE = -1.0
+PESO_PARECIDA = -1.0
+DISTANCIA_PARECIDA = 20  # bits do dHash; até 10 já conta como repetida
+
 
 class Tipo(StrEnum):
     GRUPO = "grupo"
@@ -71,6 +79,8 @@ def _nota_foto(foto: Foto, qualidade: Qualidade, importantes: set[str]) -> float
         pontos += 3.0
     if any(pessoa in importantes for pessoa in foto.pessoas):
         pontos += 1.0
+    if foto.pessoas:
+        pontos += PESO_PESSOAS
     pontos += qualidade.nitidez + qualidade.exposicao
     return pontos
 
@@ -156,7 +166,11 @@ def escolher(
     grupos: dict[str, list[Foto]] = {}
     for foto in sobreviventes:
         grupos.setdefault(uf.encontrar(foto.id), []).append(foto)
-    notas = {f.id: _nota_foto(f, q[f.id], importantes) for f in sobreviventes}
+    notas = {
+        f.id: _nota_foto(f, q[f.id], importantes)
+        + (PESO_DETALHE if tipos.get(f.id) == Tipo.DETALHE and not f.favorita else 0.0)
+        for f in sobreviventes
+    }
     melhores: list[Foto] = []
     for membros in grupos.values():
         melhores.append(max(membros, key=lambda f: (notas[f.id], f.id)))
@@ -178,9 +192,14 @@ def escolher(
             mesmo_tipo = sum(
                 1 for e in escolhidas if tipos.get(e.id) == tipo
             )
-            ajuste = -1.5 * mesmo_tipo
+            ajuste = PESO_MESMO_TIPO * min(mesmo_tipo, 2)
             if _dentro_de_10_minutos(foto.quando, escolhidas):
-                ajuste -= 1.0
+                ajuste += PESO_MESMO_INSTANTE
+            if any(
+                _distancia_hamming(dhash_por_id[foto.id], dhash_por_id[e.id]) <= DISTANCIA_PARECIDA
+                for e in escolhidas
+            ):
+                ajuste += PESO_PARECIDA
             ajustada = notas[foto.id] + ajuste
             if melhor_ajustada is None or ajustada > melhor_ajustada:
                 melhor_ajustada = ajustada
