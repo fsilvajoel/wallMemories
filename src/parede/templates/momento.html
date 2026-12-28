@@ -23,10 +23,6 @@
   <p class="estado-texto">estado: {{ revisao.estado.value }}</p>
 </header>
 
-{% if proximo %}
-<p class="proximo"><a href="{{ request.url_for('ver_momento', momento_id=proximo) }}">próximo momento</a></p>
-{% endif %}
-
 <h2>Escolhidas</h2>
 <div class="grid-p">
 {% if not revisao.escolhidas %}
@@ -73,17 +69,19 @@
 <footer class="barra">
   <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}">Aprovar momento</button>
   <button type="button" data-estado="descartado" data-momento="{{ revisao.id }}">Descartar momento</button>
-  {% if proximo %}<a class="texto" href="{{ request.url_for('ver_momento', momento_id=proximo) }}">próximo momento</a>{% endif %}
+  {% if proximo %}<a href="{{ request.url_for('ver_momento', momento_id=proximo) }}">próximo momento</a>{% endif %}
 </footer>
 
 <div class="modal" id="modal-corte" hidden>
   <div class="modal-conteudo">
     <h3>Ajuste de corte</h3>
     <div class="corte-visual">
-      <img id="corte-imagem" src="" loading="lazy" alt="foto para ajuste de corte">
-      <div id="corte-quadrado"></div>
+      <div id="corte-imagem">
+        <img id="corte-foto" src="" loading="lazy" alt="foto para ajuste de corte">
+        <div id="corte-quadrado"></div>
+      </div>
     </div>
-    <label>tamanho <input type="range" id="corte-tamanho" min="1" max="100" value="50"></label>
+    <label>tamanho <input type="range" id="corte-tamanho" min="30" max="100" value="50"></label>
     <div id="corte-erro" class="erro"></div>
     <div class="botoes-modal">
       <button type="button" id="corte-salvar">Salvar corte</button>
