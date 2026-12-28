@@ -15,8 +15,11 @@ TAMANHO_IMAGEM = 933
 MARGEM = 53
 DPI = 300
 QUALIDADE_JPEG = 95
-LADO_PADRAO = 0.85
+LADO_PADRAO = 1.0
+ESPACAMENTO_LINHAS = 12
+MARGEM_TEXTO = 30
 FONTE_CAMINHO = Path(__file__).resolve().parent / "fontes" / "Caveat.ttf"
+COR_TEXTO = (40, 40, 40)
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun",
          "jul", "ago", "set", "out", "nov", "dez")
 
@@ -61,19 +64,29 @@ def corte_padrao(largura: int, altura: int, rostos: list[Rosto]) -> Corte:
     return Corte(x=x, y=y, lado=LADO_PADRAO)
 
 
+def _formatar_local(cidade: str | None, estado: str | None) -> str | None:
+    if not cidade:
+        return None
+    if estado:
+        return f"{cidade}, {estado}"
+    return cidade
+
+
 def local_sugerido(foto: Foto, vizinhas: list[Foto]) -> str | None:
-    if foto.cidade:
-        return foto.cidade
+    local = _formatar_local(foto.cidade, foto.estado)
+    if local:
+        return local
     if not foto.quando:
         return None
     melhor: str | None = None
     melhor_dif: float | None = None
     for vizinha in vizinhas:
-        if not vizinha.cidade or not vizinha.quando:
+        local_vizinha = _formatar_local(vizinha.cidade, vizinha.estado)
+        if not local_vizinha or not vizinha.quando:
             continue
         dif = abs((vizinha.quando - foto.quando).total_seconds())
         if dif <= 3 * 3600 and (melhor_dif is None or dif < melhor_dif):
-            melhor = vizinha.cidade
+            melhor = local_vizinha
             melhor_dif = dif
     return melhor
 
@@ -104,7 +117,7 @@ def _tamanho_fonte_para_texto(texto: str, largura_max: float, altura_max: float)
         fonte = ImageFont.truetype(str(FONTE_CAMINHO), tamanho)
         maior_largura = max(_medir_texto(linha, fonte)[0] for linha in linhas)
         altura_total = sum(_medir_texto(linha, fonte)[1] for linha in linhas)
-        altura_total += 12 * (len(linhas) - 1)
+        altura_total += ESPACAMENTO_LINHAS * (len(linhas) - 1)
         if maior_largura <= largura_max and altura_total <= altura_max:
             return tamanho
         tamanho -= 2
@@ -120,7 +133,12 @@ def montar(imagem: Path, corte: Corte, texto: str, destino: Path) -> None:
         fundo = Image.new("RGB", img.size, (255, 255, 255))
         fundo.paste(img, mask=img.split()[3])
         img = fundo
-    elif img.mode == "P":
+    elif img.mode == "LA":
+        luminancia, alfa = img.split()
+        fundo = Image.new("RGB", img.size, (255, 255, 255))
+        fundo.paste(luminancia.convert("RGB"), mask=alfa)
+        img = fundo
+    elif img.mode == "PA" or img.mode == "P":
         img = img.convert("RGBA")
         fundo = Image.new("RGB", img.size, (255, 255, 255))
         fundo.paste(img, mask=img.split()[3])
@@ -132,9 +150,6 @@ def montar(imagem: Path, corte: Corte, texto: str, destino: Path) -> None:
     lado_px = corte.lado * min(largura, altura)
     left = int(corte.x * largura)
     top = int(corte.y * altura)
-    right = left + int(lado_px)
-    bottom = top + int(lado_px)
-
     lado_int = int(lado_px)
     left = max(0, min(left, largura - lado_int))
     top = max(0, min(top, altura - lado_int))
@@ -149,17 +164,29 @@ def montar(imagem: Path, corte: Corte, texto: str, destino: Path) -> None:
 
     if texto:
         largura_texto = float(TAMANHO_IMAGEM)
-        altura_disponivel = float(ALTURA_PAPEL - (MARGEM + TAMANHO_IMAGEM))
-        tamanho = _tamanho_fonte_para_texto(texto, largura_texto, altura_disponivel)
+        faixa_top = float(MARGEM + TAMANHO_IMAGEM)
+        faixa_altura = float(ALTURA_PAPEL - faixa_top)
+        altura_max_texto = faixa_altura - 2 * MARGEM_TEXTO
+        tamanho = _tamanho_fonte_para_texto(texto, largura_texto, altura_max_texto)
         fonte = ImageFont.truetype(str(FONTE_CAMINHO), tamanho)
         desenho = ImageDraw.Draw(canvas)
         linhas = texto.split("\n")[:2]
-        y_atual: float = float(MARGEM + TAMANHO_IMAGEM + 30)
-        for linha in linhas:
-            largura_linha, altura_linha = _medir_texto(linha, fonte)
-            x = MARGEM + (largura_texto - largura_linha) / 2
-            desenho.text((x, y_atual), linha, font=fonte, fill=(0, 0, 0))
-            y_atual += altura_linha + 12
+
+        caixas = [desenho.textbbox((0, 0), linha, font=fonte) for linha in linhas]
+        larguras = [float(c[2] - c[0]) for c in caixas]
+        alturas = [float(c[3] - c[1]) for c in caixas]
+        topos = [float(c[1]) for c in caixas]
+
+        altura_total = sum(alturas) + ESPACAMENTO_LINHAS * (len(linhas) - 1)
+        y_bloco = faixa_top + (faixa_altura - altura_total) / 2
+
+        y_atual = y_bloco - topos[0]
+        for indice, linha in enumerate(linhas):
+            x = MARGEM + (largura_texto - larguras[indice]) / 2 - caixas[indice][0]
+            desenho.text((x, y_atual), linha, font=fonte, fill=COR_TEXTO)
+            y_atual += alturas[indice]
+            if indice < len(linhas) - 1:
+                y_atual += ESPACAMENTO_LINHAS
 
     destino.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(destino, "JPEG", quality=QUALIDADE_JPEG, dpi=(DPI, DPI), exif=b"")

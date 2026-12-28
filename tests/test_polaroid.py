@@ -7,6 +7,8 @@ from PIL import Image
 from pillow_heif import register_heif_opener
 
 from parede.polaroid import (
+    ALTURA_PAPEL,
+    LARGURA_PAPEL,
     Corte,
     corte_padrao,
     legenda,
@@ -269,3 +271,100 @@ def test_montar_nao_inclui_exif_na_saida(tmp_path: Path) -> None:
 
     resultado = Image.open(destino)
     assert "exif" not in resultado.info or not resultado.info.get("exif")
+
+
+def test_local_sugerido_com_cidade_e_estado() -> None:
+    foto = _foto(cidade="Praia do Forte", estado="Bahia")
+    assert local_sugerido(foto, []) == "Praia do Forte, Bahia"
+
+
+def test_local_sugerido_somente_cidade_sem_estado() -> None:
+    foto = _foto(cidade="Praia do Forte", estado=None)
+    assert local_sugerido(foto, []) == "Praia do Forte"
+
+
+def test_local_sugerido_vizinha_com_cidade_e_estado() -> None:
+    foto = _foto(
+        quando=datetime(2023, 1, 14, 15, 0),
+        cidade=None,
+    )
+    vizinha = _foto(
+        quando=datetime(2023, 1, 14, 16, 0),
+        cidade="Praia do Forte",
+        estado="Bahia",
+    )
+    assert local_sugerido(foto, [vizinha]) == "Praia do Forte, Bahia"
+
+
+def test_corte_padrao_sem_rosto_lado_um() -> None:
+    corte = corte_padrao(4000, 3000, [])
+    assert corte.x == 0.125
+    assert corte.y == 0.0
+    assert corte.lado == 1.0
+
+
+def test_montar_faixa_final_de_30_px_branca_com_duas_linhas(tmp_path: Path) -> None:
+    imagem = tmp_path / "entrada.jpg"
+    _salvar_imagem(imagem)
+
+    destino = tmp_path / "saida.jpg"
+    corte = Corte(x=0.0, y=0.0, lado=1.0)
+    texto = "A" * 70 + "\n" + "B" * 70
+    montar(imagem, corte, texto, destino)
+
+    resultado = Image.open(destino)
+    assert resultado.size == (1039, 1264)
+
+    # A faixa final de 30 px deve ficar toda branca
+    for y in range(ALTURA_PAPEL - 30, ALTURA_PAPEL):
+        for x in range(0, LARGURA_PAPEL, 4):
+            r, g, b = resultado.getpixel((x, y))
+            assert r > 245 and g > 245 and b > 245
+
+
+def test_montar_converte_la_para_rgb(tmp_path: Path) -> None:
+    imagem = tmp_path / "la.png"
+    img = Image.new("LA", (200, 200), (255, 0))
+    img.save(imagem, format="PNG")
+
+    destino = tmp_path / "saida.jpg"
+    corte = Corte(x=0.0, y=0.0, lado=1.0)
+    montar(imagem, corte, "Teste LA", destino)
+
+    resultado = Image.open(destino)
+    assert resultado.size == (1039, 1264)
+
+
+def test_montar_converte_pa_para_rgb(tmp_path: Path) -> None:
+    imagem = tmp_path / "pa.tiff"
+    img = Image.new("PA", (200, 200), (1, 128))
+    img.save(imagem, format="TIFF")
+
+    destino = tmp_path / "saida.jpg"
+    corte = Corte(x=0.0, y=0.0, lado=1.0)
+    montar(imagem, corte, "Teste PA", destino)
+
+    resultado = Image.open(destino)
+    assert resultado.size == (1039, 1264)
+
+
+def test_montar_texto_em_cinza_quase_preto(tmp_path: Path) -> None:
+    imagem = tmp_path / "entrada.jpg"
+    _salvar_imagem(imagem)
+
+    destino = tmp_path / "saida.jpg"
+    corte = Corte(x=0.0, y=0.0, lado=1.0)
+    montar(imagem, corte, "Oi", destino)
+
+    resultado = Image.open(destino)
+    pixels = resultado.load()
+    achou = False
+    for y in range(1040, 1230):
+        for x in range(400, 700):
+            r, g, b = pixels[x, y]
+            if r < 100 and g < 100 and b < 100:
+                achou = True
+                break
+        if achou:
+            break
+    assert achou
