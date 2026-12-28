@@ -47,7 +47,7 @@ src/parede/entrega.py     álbum e pastas
 src/parede/cli.py         comandos
 ```
 
-Ordem: 1 → 2 → (3, 4 e 5 em paralelo) → 6 → 7.
+Ordem: 1 → (2, 3, 4, 5 e 6A em paralelo) → 6B → 7.
 
 ---
 
@@ -228,42 +228,76 @@ def montar(imagem: Path, corte: Corte, texto: str, destino: Path) -> None  # JPE
   - `test_heic_abre`: arquivo gerado no teste com pillow-heif.
 - [ ] Ver falhar; implementar; validar; commit `feat: moldura Polaroid com data e local`.
 
-### Tarefa 6: análise e revisão pelo celular
+### Tarefa 6A: página de revisão pelo celular
 
-**Files:** Create `src/parede/{analise,web}.py`, `src/parede/templates/{lista,momento}.html`; Modify `src/parede/banco.py`; Test `tests/test_analise.py`, `tests/test_web.py`
+Construída em paralelo às Tarefas 2 a 5: não importa `banco`, `momentos`, `selecao` nem `polaroid`.
+
+**Files:** Create `src/parede/{revisao,web}.py`, `src/parede/templates/{base,lista,momento}.html`, `src/parede/static/{app.css,app.js}`; Modify `pyproject.toml`, `uv.lock`; Test `tests/test_web.py`
 
 **Interfaces, Produces:**
 
 ```python
-class Estado(StrEnum): NOVO; APROVADO; DESCARTADO
+class Estado(StrEnum): NOVO = "novo"; APROVADO = "aprovado"; DESCARTADO = "descartado"
+CorteXYL = tuple[float, float, float]        # x, y (canto, frações da largura e da altura), lado (fração do lado menor)
 @dataclass(frozen=True)
 class Revisao:
-    momento: Momento; estado: Estado; editado: bool; titulo: str
+    id: str; titulo: str; inicio: datetime; fim: datetime
+    motivos: tuple[str, ...]; nota: float; total_fotos: int
+    estado: Estado; editado: bool
     escolhidas: tuple[str, ...]; reservas: tuple[str, ...]
-    legendas: dict[str, str]; cortes: dict[str, Corte]   # por id de foto; legenda = texto final livre
-    sem_local: tuple[str, ...]                           # fotos sem local e com legenda ainda não editada
-    repetido_em: str | None                              # nome da outra conta
-
-def analisar(immich: Immich, banco: Banco, datas: list[DataEspecial], outros: dict[str, Banco]) -> int
-def criar_app(immich: Immich, banco: Banco) -> FastAPI
-# Banco ganha: salvar_revisao(r), revisoes() -> list[Revisao], revisao(id) -> Revisao | None
+    legendas: dict[str, str]; cortes: dict[str, CorteXYL]   # para escolhidas e reservas; legenda = texto final livre
+    sem_local: tuple[str, ...]                              # fotos sem local e com legenda ainda não editada
+    repetido_em: str | None
+class Repositorio(Protocol):
+    def revisoes(self) -> list[Revisao]: ...
+    def revisao(self, id: str) -> Revisao | None: ...
+    def salvar_revisao(self, revisao: Revisao) -> None: ...
+    def foto(self, id: str) -> Foto | None: ...
+class Imagens(Protocol):
+    def previa(self, foto_id: str) -> bytes: ...                                  # foto inteira
+    def polaroid(self, foto_id: str, corte: CorteXYL, legenda: str) -> bytes: ...  # igual à impressão
+# revisao.py, funções puras que devolvem uma Revisao nova com editado=True:
+def trocar(r: Revisao, sai: str, entra: str) -> Revisao     # troca de lugar entre escolhidas e reservas
+def tirar(r: Revisao, foto_id: str) -> Revisao              # escolhida vai para o começo das reservas
+def incluir(r: Revisao, foto_id: str) -> Revisao            # reserva vai para o fim das escolhidas
+def editar_legenda(r: Revisao, foto_id: str, texto: str) -> Revisao   # também tira de sem_local
+def editar_titulo(r: Revisao, titulo: str) -> Revisao
+def ajustar_corte(r: Revisao, foto_id: str, corte: CorteXYL) -> Revisao
+def mudar_estado(r: Revisao, estado: Estado) -> Revisao
+# web.py
+def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI
 ```
 
-- `analisar` guarda a qualidade medida no banco e só mede foto nova. Baixa prévias com no máximo 4 simultâneas.
-- Repetido em outra conta: período sobreposto e mesma cidade mais frequente, ou algum `checksum` igual.
-- Páginas: lista (capa, título, período, motivos, quantidade; filtros por estado; botões Aprovar e Descartar) e momento (4 Polaroids em prévia com o corte real, reservas embaixo, toque para trocar, título do momento e texto completo de cada Polaroid editáveis com a prévia atualizada ao salvar, destaque "sem local", ajuste do corte, aviso "resolução baixa" se o quadrado cortado tiver menos de 933 px).
-- Sem login (decisão do Joel). Porta 8090, na rede local. A prévia usa a mesma função `montar` da impressão, para sair igual. A chave do Immich nunca vai para a página: as imagens passam pelo servidor.
+Rotas: `GET /` (filtro `?estado=`), `GET /momento/{id}`, `GET /foto/{foto_id}`, `GET /polaroid/{id}/{foto_id}`, e `POST /momento/{id}/{estado|titulo|trocar|tirar|incluir|legenda|corte}` com JSON, que responde a revisão atualizada em JSON.
 
-- [ ] Testes:
-  - `test_reanalisar_preserva_revisao`: momento aprovado, descartado ou editado mantém estado, fotos, legendas e cortes.
-  - `test_segunda_analise_nao_mede_de_novo`
-  - `test_marca_repetido_em_outra_conta`
-  - `test_trocar_foto`, `test_aprovar_e_descartar`, `test_editar_legenda`: resultado persistido no banco.
-  - `test_legenda_editada_aparece_na_previa` e `test_legenda_com_html_sai_escapada`
-  - `test_sem_local_e_destacado_ate_editar`
-  - `test_html_nao_contem_a_chave`
-- [ ] Ver falhar; implementar; validar; commit `feat: análise e página de revisão`.
-- [ ] Captura de tela em largura de celular, com dados sintéticos, para conferir o visual.
+- Sem login (decisão do Joel), na rede local, porta 8090. Todo `POST` exige o cabeçalho `X-Parede: 1` (403 sem ele), para outro site aberto no celular não conseguir alterar a revisão.
+- `GET /foto` e `/polaroid` só servem fotos que estão em alguma revisão.
+- Lista: cartões com capa, título, período, motivos, total de fotos, "também na conta de X", "falta local"; filtros Novos, Aprovados, Descartados e Todos com contagem; botões Aprovar e Descartar sem abrir o momento.
+- Momento: Polaroids escolhidas uma embaixo da outra (duas colunas a partir de 700 px); em cada uma, texto editável de até duas linhas, Trocar, Tirar e Ajustar corte. Reservas em tira horizontal. Aviso "resolução baixa para impressão" quando o quadrado do corte tiver menos de 933 px na foto original. Barra fixa embaixo com Aprovar, Descartar e o próximo momento.
+- Corte: a foto inteira com um quadrado arrastável com o dedo e um controle de tamanho.
+- Visual: fundo de parede em tom claro e quente, Polaroids brancas com sombra leve, texto do sistema na interface e Caveat só nos títulos dos momentos. Alvos de toque de pelo menos 44 px, tema claro único, sem biblioteca externa nem recurso da internet.
+
+- [ ] Testes: `test_trocar_foto`, `test_tirar_e_incluir`, `test_aprovar_e_descartar`, `test_editar_legenda` (persiste no repositório), `test_legenda_editada_aparece_na_previa` (texto novo chega em `Imagens.polaroid`), `test_legenda_com_html_sai_escapada`, `test_sem_local_e_destacado_ate_editar`, `test_post_sem_cabecalho_da_403`, `test_foto_fora_das_revisoes_da_404`, `test_aviso_de_resolucao`.
+- [ ] Validar; commit `feat: página de revisão pelo celular`; captura de tela em largura de celular com dados sintéticos.
+
+### Tarefa 6B: análise
+
+**Files:** Create `src/parede/analise.py`; Modify `src/parede/banco.py`; Test `tests/test_analise.py`
+
+**Interfaces, Produces:** `Banco` passa a cumprir `Repositorio` e guarda `Qualidade` por foto.
+
+```python
+class ImagensImmich:   # cumpre Imagens; previa vem do Immich com cache em dados/<conta>/previas/
+def analisar(immich: Immich, banco: Banco, datas: list[DataEspecial], outros: dict[str, Banco]) -> int
+```
+
+- Só mede foto nova. Baixa prévias com no máximo 4 simultâneas. Tira os prints antes de `detectar` e `escolher`.
+- Preenche legenda (`local_sugerido` + `legenda`) e corte (`corte_padrao`) de escolhidas e reservas.
+- Repetido em outra conta: período sobreposto e mesma cidade mais frequente, ou algum `checksum` igual.
+- [ ] Testes: `test_reanalisar_preserva_revisao` (aprovado, descartado ou editado mantém estado, título, fotos, legendas e cortes), `test_segunda_analise_nao_mede_de_novo`, `test_marca_repetido_em_outra_conta`, `test_falha_em_uma_previa_nao_para_a_analise`.
+- [ ] Validar; commit `feat: análise dos momentos`.
+
+---
 
 ### Tarefa 7: entrega, comandos e uso
 
