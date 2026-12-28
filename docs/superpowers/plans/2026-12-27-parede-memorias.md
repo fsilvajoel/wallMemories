@@ -24,7 +24,7 @@
 ## Review Focus
 
 1. Foto sem data EXIF (WhatsApp, importação em massa): não pode criar um "momento" falso no dia da importação. (Tarefa 2)
-2. Foto sem GPS: continua valendo para momentos; legenda só com a data. (Tarefas 3 e 5)
+2. Foto sem GPS: continua valendo para momentos; o local é sugerido pela foto vizinha ou destacado para preencher. (Tarefas 3, 5 e 6)
 3. Mudança de casa ao longo dos anos: a cidade antiga não pode virar "viagem". (Tarefa 3)
 4. Momento com menos de 4 fotos boas: entrega as que houver, sem completar com foto ruim. (Tarefa 4)
 5. Rodar `analisar` de novo depois de revisar: as escolhas feitas à mão não podem se perder. (Tarefa 6)
@@ -93,7 +93,7 @@ class Immich:                                      # immich.py
     def adicionar_ao_album(self, album_id: str, ids: list[str]) -> None
 ```
 
-Rotas: `GET /users/me`; `POST /search/metadata` com `type=IMAGE`, `withExif`, `withPeople`, `size=1000`, seguindo `nextCursor`; `GET /people`; `GET /faces?id=`; `POST /search/smart`; `GET /assets/{id}/thumbnail?size=preview`; `GET /assets/{id}/original`; `GET|POST /albums`; `POST /search/metadata` com `albumIds`; `PUT /albums/{id}/assets`. Cabeçalho `x-api-key`. Variáveis: `IMMICH_URL`, `IMMICH_KEY_JOEL`, `IMMICH_KEY_ESPOSA`, `REVISAO_SENHA`.
+Rotas: `GET /users/me`; `POST /search/metadata` com `type=IMAGE`, `withExif`, `withPeople`, `size=1000`, seguindo `nextCursor`; `GET /people`; `GET /faces?id=`; `POST /search/smart`; `GET /assets/{id}/thumbnail?size=preview`; `GET /assets/{id}/original`; `GET|POST /albums`; `POST /search/metadata` com `albumIds`; `PUT /albums/{id}/assets`. Cabeçalho `x-api-key`. Variáveis: `IMMICH_URL`, `IMMICH_KEY_JOEL`, `IMMICH_KEY_ESPOSA`.
 
 - [ ] Escrever testes com `httpx.MockTransport`:
   - `test_fotos_segue_cursor_ate_o_fim`: duas páginas, devolve as fotos das duas.
@@ -212,13 +212,15 @@ def escolher(fotos: list[Foto], q: dict[str, Qualidade], tipos: dict[str, Tipo],
 @dataclass(frozen=True)
 class Corte: x: float; y: float; lado: float     # x, y do canto em frações; lado em fração do lado menor
 def corte_padrao(largura: int, altura: int, rostos: list[Rosto]) -> Corte
-def legenda(foto: Foto, local: str | None = None) -> str
+def local_sugerido(foto: Foto, vizinhas: list[Foto]) -> str | None
+def legenda(foto: Foto, local: str | None) -> str        # texto inicial, editável na revisão
 def montar(imagem: Path, corte: Corte, texto: str, destino: Path) -> None  # JPEG 95, 300 dpi
 ```
 
 - [ ] Testes:
   - `test_tamanho_e_dpi`: saída 1039x1264, dpi 300, imagem de 933 px com margem branca de 53 px no topo e nas laterais.
-  - `test_legenda`: `"Praia do Forte, Bahia · 14 jan 2023"`; sem cidade `"14 jan 2023"`; `local` informado substitui o do Immich.
+  - `test_local_sugerido`: com cidade, `"Praia do Forte, Bahia"`; sem cidade, o da foto vizinha mais próxima no tempo, até 3 h; sem vizinha, `None`.
+  - `test_legenda`: `"Praia do Forte, Bahia · 14 jan 2023"`; com `local=None`, `"14 jan 2023"`.
   - `test_corte_mantem_rostos`: rosto na ponta de uma foto 4:3 fica dentro do quadrado; sem rosto, corte central.
   - `test_respeita_orientacao_exif`
   - `test_legenda_longa_encolhe`: 60 caracteres cabem na largura da imagem.
@@ -237,25 +239,27 @@ class Estado(StrEnum): NOVO; APROVADO; DESCARTADO
 class Revisao:
     momento: Momento; estado: Estado; editado: bool; titulo: str
     escolhidas: tuple[str, ...]; reservas: tuple[str, ...]
-    locais: dict[str, str]; cortes: dict[str, Corte]     # por id de foto
+    legendas: dict[str, str]; cortes: dict[str, Corte]   # por id de foto; legenda = texto final livre
+    sem_local: tuple[str, ...]                           # fotos sem local e com legenda ainda não editada
     repetido_em: str | None                              # nome da outra conta
 
 def analisar(immich: Immich, banco: Banco, datas: list[DataEspecial], outros: dict[str, Banco]) -> int
-def criar_app(immich: Immich, banco: Banco, senha: str) -> FastAPI
+def criar_app(immich: Immich, banco: Banco) -> FastAPI
 # Banco ganha: salvar_revisao(r), revisoes() -> list[Revisao], revisao(id) -> Revisao | None
 ```
 
 - `analisar` guarda a qualidade medida no banco e só mede foto nova. Baixa prévias com no máximo 4 simultâneas.
 - Repetido em outra conta: período sobreposto e mesma cidade mais frequente, ou algum `checksum` igual.
-- Páginas: lista (capa, título, período, motivos, quantidade; filtros por estado; botões Aprovar e Descartar) e momento (4 Polaroids em prévia com o corte real, reservas embaixo, toque para trocar, campos de título e local, ajuste do corte, aviso "resolução baixa" se o quadrado cortado tiver menos de 933 px).
-- HTTP Basic com `REVISAO_SENHA`; sem senha definida, o servidor não sobe. Porta 8090. A chave do Immich nunca vai para a página: as imagens passam pelo servidor.
+- Páginas: lista (capa, título, período, motivos, quantidade; filtros por estado; botões Aprovar e Descartar) e momento (4 Polaroids em prévia com o corte real, reservas embaixo, toque para trocar, título do momento e texto completo de cada Polaroid editáveis com a prévia atualizada ao salvar, destaque "sem local", ajuste do corte, aviso "resolução baixa" se o quadrado cortado tiver menos de 933 px).
+- Sem login (decisão do Joel). Porta 8090, na rede local. A prévia usa a mesma função `montar` da impressão, para sair igual. A chave do Immich nunca vai para a página: as imagens passam pelo servidor.
 
 - [ ] Testes:
-  - `test_reanalisar_preserva_revisao`: momento aprovado, descartado ou editado mantém estado, fotos, locais e cortes.
+  - `test_reanalisar_preserva_revisao`: momento aprovado, descartado ou editado mantém estado, fotos, legendas e cortes.
   - `test_segunda_analise_nao_mede_de_novo`
   - `test_marca_repetido_em_outra_conta`
-  - `test_web_exige_senha`: 401 sem ela.
-  - `test_trocar_foto`, `test_aprovar_e_descartar`, `test_editar_local`: resultado persistido no banco.
+  - `test_trocar_foto`, `test_aprovar_e_descartar`, `test_editar_legenda`: resultado persistido no banco.
+  - `test_legenda_editada_aparece_na_previa` e `test_legenda_com_html_sai_escapada`
+  - `test_sem_local_e_destacado_ate_editar`
   - `test_html_nao_contem_a_chave`
 - [ ] Ver falhar; implementar; validar; commit `feat: análise e página de revisão`.
 - [ ] Captura de tela em largura de celular, com dados sintéticos, para conferir o visual.
@@ -273,13 +277,15 @@ def entregar(immich: Immich, banco: Banco, pasta: Path, album: str = "Parede") -
 
 Comandos: `uv run parede <coletar|analisar|revisar|entregar> --conta <joel|esposa>`.
 
-- Só momentos aprovados. Saída: `dados/<conta>/entrega/originais/` e `.../polaroids/`, com nomes `AAAA-MM-DD_titulo_N.ext`.
+- Só momentos aprovados, com as legendas da revisão. Se houver foto aprovada em `sem_local`, avisar quais e parar; `--mesmo-sem-local` segue assim mesmo. Saída: `dados/<conta>/entrega/originais/` e `.../polaroids/`, com nomes `AAAA-MM-DD_titulo_N.ext`.
 - Álbum existente é reaproveitado e só recebe as que faltam. Foto que saiu da seleção continua no álbum (a chave não remove) e é listada em `sobras_no_album`.
 - Repetido em outra conta: entregar só se o Joel aprovou; o resumo avisa.
 - README: criar a chave (com as permissões), preencher `.env` e `datas.toml`, os quatro comandos, e repetir para a segunda conta.
 
 - [ ] Testes:
   - `test_entrega_so_aprovados`
+  - `test_polaroid_usa_legenda_editada`
+  - `test_para_se_faltar_local` e `test_mesmo_sem_local_segue`
   - `test_rodar_duas_vezes_nao_duplica`: álbum e pastas iguais.
   - `test_falha_em_uma_foto_nao_para_as_outras`: aparece em `falhas` e o comando sai com código 1.
   - `test_nenhuma_chamada_delete`: o transporte falso reprova qualquer `DELETE`.
