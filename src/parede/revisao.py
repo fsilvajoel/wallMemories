@@ -99,17 +99,20 @@ def editar_titulo(r: Revisao, titulo: str) -> Revisao:
     return replace(r, titulo=titulo, editado=True)
 
 
-def ajustar_corte(r: Revisao, foto_id: str, corte: CorteXYL) -> Revisao:
-    _exigir_na_revisao(r, foto_id)
+def ajustar_corte(r: Revisao, foto: Foto, corte: CorteXYL) -> Revisao:
+    _exigir_na_revisao(r, foto.id)
     x, y, lado = corte
     if not (0.0 <= x <= 1.0) or not (0.0 <= y <= 1.0):
         raise ValueError("canto do corte fora dos limites da foto")
     if not (0.0 < lado <= 1.0):
         raise ValueError("tamanho do corte fora dos limites")
-    if x + lado > 1.0 or y + lado > 1.0:
-        raise ValueError("quadrado do corte sai dos limites da foto")
+    limite = min(foto.largura, foto.altura)
+    if x * foto.largura + lado * limite > foto.largura + 0.001:
+        raise ValueError("corte sai dos limites horizontais da foto")
+    if y * foto.altura + lado * limite > foto.altura + 0.001:
+        raise ValueError("corte sai dos limites verticais da foto")
     cortes = dict(r.cortes)
-    cortes[foto_id] = (x, y, lado)
+    cortes[foto.id] = (x, y, lado)
     return replace(r, cortes=cortes, editado=True)
 
 

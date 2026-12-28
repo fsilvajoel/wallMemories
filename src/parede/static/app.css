@@ -21,6 +21,7 @@ body {
   background: #faf7ee;
   line-height: 1.5;
   font-size: 16px;
+  padding-bottom: 80px;
 }
 
 .cabecalho {
@@ -187,9 +188,8 @@ button:hover {
 .foto-polaroid {
   width: 100%;
   height: auto;
-  border: 1px solid #d9c7a3;
   border-radius: 4px;
-  background: #e8e0cd;
+  display: block;
 }
 
 textarea.legenda {
@@ -314,16 +314,26 @@ textarea.legenda {
 
 .corte-visual img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  object-fit: contain;
   display: block;
+  max-height: 60vh;
+}
+
+.corte-visual {
+  position: relative;
+  display: inline-block;
+  background: #e8e0cd;
+  border: 1px solid #d9c7a3;
+  border-radius: 4px;
 }
 
 #corte-quadrado {
   position: absolute;
   border: 2px solid #16a34a;
   background: rgba(22, 163, 74, 0.15);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: move;
 }
 
 .controles-corte {
@@ -343,6 +353,11 @@ textarea.legenda {
   padding: 6px;
   border: 1px solid #c9b18a;
   border-radius: 6px;
+}
+
+.controles-corte input[type="range"] {
+  width: 100%;
+  cursor: pointer;
 }
 
 .erro {

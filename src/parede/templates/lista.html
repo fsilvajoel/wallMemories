@@ -2,7 +2,7 @@
 {% block pagina %}lista{% endblock %}
 {% block conteudo %}
 <header class="cabecalho">
-  <h1>Parede de memorias</h1>
+  <h1>Parede de memórias</h1>
 </header>
 <div class="filtros">
   <a class="filtro{% if filtro is none %} ativo{% endif %}" href="{{ request.url_for('listar') }}">Todos ({{ contagens['novo'] + contagens['aprovado'] + contagens['descartado'] }})</a>
@@ -20,10 +20,15 @@
     {% endif %}
     <div class="card-conteudo">
       <h2 class="titulo">{{ revisao.titulo }}</h2>
-      <p class="periodo">{{ revisao.inicio.day }}/{{ revisao.inicio.month }} - {{ revisao.fim.day }}/{{ revisao.fim.month }}</p>
+      {% set meses = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"] %}
+{% if revisao.inicio.date() == revisao.fim.date() %}
+<p class="periodo">{{ revisao.inicio.day }} {{ meses[revisao.inicio.month - 1] }} {{ revisao.inicio.year }}</p>
+{% else %}
+<p class="periodo">{{ revisao.inicio.day }} {{ meses[revisao.inicio.month - 1] }} {{ revisao.inicio.year }} - {{ revisao.fim.day }} {{ meses[revisao.fim.month - 1] }} {{ revisao.fim.year }}</p>
+{% endif %}
       {% if revisao.motivos %}<p class="motivos">{{ revisao.motivos|join(", ") }}</p>{% endif %}
       <p class="total">{{ revisao.total_fotos }} fotos</p>
-      {% if revisao.repetido_em %}<p class="conta">tambem na conta de {{ revisao.repetido_em }}</p>{% endif %}
+      {% if revisao.repetido_em %}<p class="conta">também na conta de {{ revisao.repetido_em }}</p>{% endif %}
       {% if item.sem_local %}<p class="falta-local">falta local</p>{% endif %}
       <div class="botoes-card">
         <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}">Aprovar</button>
