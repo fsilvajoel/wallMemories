@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -34,7 +35,7 @@ NUM_RESERVAS = 8
 _MOTIVO_LEGIVEL = {
     Motivo.VIAGEM: "viagem",
     Motivo.DATA: "data especial",
-    Motivo.ANIVERSARIO: "aniversario",
+    Motivo.ANIVERSARIO: "aniversário",
     Motivo.FERIADO: "feriado",
     Motivo.PICO: "muitas fotos",
     Motivo.FAVORITAS: "favoritas",
@@ -63,7 +64,9 @@ class ImagensImmich:
         dados = self._immich.previa(foto_id)
         with self._lock:
             caminho.parent.mkdir(parents=True, exist_ok=True)
-            caminho.write_bytes(dados)
+            temporario = caminho.with_name(caminho.name + ".tmp")
+            temporario.write_bytes(dados)
+            temporario.replace(caminho)
         return dados
 
     def polaroid(
@@ -76,7 +79,7 @@ class ImagensImmich:
         corte_obj = Corte(x=corte[0], y=corte[1], lado=corte[2])
         with tempfile.TemporaryDirectory() as tmp:
             origem = Path(tmp) / f"{foto_id}.jpg"
-            self._immich.baixar_original(foto_id, origem)
+            origem.write_bytes(self.previa(foto_id))
             destino = Path(tmp) / "saida.jpg"
             montar(origem, corte_obj, legenda, destino)
             return destino.read_bytes()
@@ -88,37 +91,33 @@ class ImagensImmich:
 
 
 def _repetido_em(
-    momento: Momento, banco: Banco, outros: dict[str, Banco]
+    momento: Momento,
+    fotos_por_id: dict[str, Foto],
+    outros_dados: dict[str, dict[str, object]],
 ) -> str | None:
-    fotos_por_id = {f.id: f for f in banco.fotos()}
     membros = [
         fotos_por_id[fid] for fid in momento.fotos if fid in fotos_por_id
     ]
     checksums = {f.checksum for f in membros if f.checksum}
     cidade = _cidade_mais_frequente(membros)
 
-    for nome_outra, outro_banco in outros.items():
-        for outra_foto in outro_banco.fotos():
-            if outra_foto.checksum and outra_foto.checksum in checksums:
-                return nome_outra
+    for nome_outra, dados in outros_dados.items():
+        checksums_outra: set[str] = set(dados["checksums"])  # type: ignore[assignment]
+        if checksums & checksums_outra:
+            return nome_outra
         if cidade is None:
             continue
-        for outra_revisao in outro_banco.revisoes():
+        revisoes_outra: list[Revisao] = dados["revisoes"]  # type: ignore[assignment]
+        cidades_revisoes: dict[str, str | None] = dados["cidades_revisoes"]  # type: ignore[assignment]
+        for outra_revisao in revisoes_outra:
             if not (
                 momento.inicio <= outra_revisao.fim
                 and outra_revisao.inicio <= momento.fim
             ):
                 continue
-            ids_outra = set(outra_revisao.escolhidas) | set(
-                outra_revisao.reservas
-            )
-            fotos_outra: list[Foto] = []
-            for fid in ids_outra:
-                encontrada = outro_banco.foto(fid)
-                if encontrada is not None:
-                    fotos_outra.append(encontrada)
-            if _cidade_mais_frequente(fotos_outra) == cidade:
-                return nome_outra
+            if cidades_revisoes.get(outra_revisao.id) != cidade:
+                continue
+            return nome_outra
     return None
 
 
@@ -127,9 +126,11 @@ def analisar(
     banco: Banco,
     datas: list[DataEspecial],
     outros: dict[str, Banco],
+    avisar: Callable[[int, int], None] | None = None,
 ) -> int:
     """Detecta momentos, mede qualidade e cria revisoes. Retorna o numero de revisoes salvas."""
     fotos = [f for f in banco.fotos() if not eh_print(f)]
+    fotos_por_id = {f.id: f for f in fotos}
     pessoas = banco.pessoas()
     momentos = detectar(fotos, pessoas, datas)
 
@@ -150,6 +151,7 @@ def analisar(
         except Exception:  # noqa: BLE001 - falha em uma previa nao para a analise
             return foto.id, None
 
+    medidas_feitas = 0
     with ThreadPoolExecutor(max_workers=MAX_PREVIAS_SIMULTANEAS) as pool:
         futuros = {
             pool.submit(_medir_seguro, foto): foto.id for foto in para_medir
@@ -159,6 +161,10 @@ def analisar(
             if qualidade is not None:
                 qualidades[foto_id] = qualidade
                 banco.salvar_qualidade(foto_id, qualidade)
+                medidas_feitas += 1
+
+    if avisar is not None:
+        avisar(medidas_feitas, len(para_medir))
 
     revisoes_existentes = {r.id: r for r in banco.revisoes()}
     ids_momentos_atuais = {m.id for m in momentos}
@@ -167,7 +173,28 @@ def analisar(
         if id_revisao not in ids_momentos_atuais and not revisao.editado and revisao.estado == Estado.NOVO:
             banco.excluir_revisao(id_revisao)
 
-    fotos_por_id = {f.id: f for f in fotos}
+    # Precompute outros accounts' data: checksums and cidades, once before the loop.
+    outros_dados: dict[str, dict[str, object]] = {}
+    for nome_outra, outro_banco in outros.items():
+        fotos_outra = outro_banco.fotos()
+        fotos_por_id_outra = {f.id: f for f in fotos_outra}
+        checksums_outra = {f.checksum for f in fotos_outra if f.checksum}
+        revisoes_outra = outro_banco.revisoes()
+        cidades_revisoes: dict[str, str | None] = {}
+        for rev in revisoes_outra:
+            ids_rev = set(rev.escolhidas) | set(rev.reservas)
+            fotos_rev = [
+                fotos_por_id_outra[fid]
+                for fid in ids_rev
+                if fid in fotos_por_id_outra
+            ]
+            cidades_revisoes[rev.id] = _cidade_mais_frequente(fotos_rev)
+        outros_dados[nome_outra] = {
+            "checksums": checksums_outra,
+            "revisoes": revisoes_outra,
+            "cidades_revisoes": cidades_revisoes,
+        }
+
     contador = 0
 
     for momento in momentos:
@@ -177,7 +204,34 @@ def analisar(
         if not fotos_momento:
             continue
 
-        tipos = {f.id: classificar(f, [], []) for f in fotos_momento}
+        revisao_existente = revisoes_existentes.get(momento.id)
+        if (
+            revisao_existente is not None
+            and (revisao_existente.editado or revisao_existente.estado != Estado.NOVO)
+        ):
+            continue
+
+        # Busca só para momento com foto sem pessoas e que vai ser recalculado.
+        tem_sem_pessoas = any(not f.pessoas for f in fotos_momento)
+        ordem_lugar: list[str] = []
+        ordem_detalhe: list[str] = []
+        if tem_sem_pessoas:
+            try:
+                ordem_lugar = immich.buscar(
+                    "paisagem ou lugar", momento.inicio, momento.fim
+                )
+            except Exception:  # noqa: BLE001 - falha na busca usa listas vazias
+                ordem_lugar = []
+            try:
+                ordem_detalhe = immich.buscar(
+                    "detalhe de comida ou objeto", momento.inicio, momento.fim
+                )
+            except Exception:  # noqa: BLE001 - falha na busca usa listas vazias
+                ordem_detalhe = []
+
+        tipos = {
+            f.id: classificar(f, ordem_lugar, ordem_detalhe) for f in fotos_momento
+        }
         escolha = escolher(
             fotos_momento,
             qualidades,
@@ -186,13 +240,6 @@ def analisar(
             n=NUM_ESCOLHIDAS,
             reservas=NUM_RESERVAS,
         )
-
-        revisao_existente = revisoes_existentes.get(momento.id)
-        if (
-            revisao_existente is not None
-            and (revisao_existente.editado or revisao_existente.estado != Estado.NOVO)
-        ):
-            continue
 
         todas_escolhidas = list(escolha.escolhidas) + list(escolha.reservas)
         legendas: dict[str, str] = {}
@@ -208,7 +255,11 @@ def analisar(
             legendas[fid] = fazer_legenda(foto, local)
             if local is None:
                 sem_local.append(fid)
-            corte = corte_padrao(foto.largura, foto.altura, [])
+            try:
+                rostos = immich.rostos(fid)
+            except Exception:  # noqa: BLE001 - falha em rostos usa corte central
+                rostos = []
+            corte = corte_padrao(foto.largura, foto.altura, rostos)
             cortes[fid] = (corte.x, corte.y, corte.lado)
 
         revisao = Revisao(
@@ -226,7 +277,7 @@ def analisar(
             legendas=legendas,
             cortes=cortes,
             sem_local=tuple(sem_local),
-            repetido_em=_repetido_em(momento, banco, outros),
+            repetido_em=_repetido_em(momento, fotos_por_id, outros_dados),
         )
         banco.salvar_revisao(revisao)
         contador += 1

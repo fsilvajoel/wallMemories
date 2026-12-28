@@ -121,41 +121,44 @@ class Banco:
 
     def salvar_pessoas(self, pessoas: list[Pessoa]) -> None:
         with self._lock, self._conexao:
-                self._conexao.executemany(
-                    """
-                    INSERT INTO pessoas (id, nome, nascimento, favorita)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        nome=excluded.nome,
-                        nascimento=excluded.nascimento,
-                        favorita=excluded.favorita
-                    """,
-                    [
-                        (
-                            pessoa.id,
-                            pessoa.nome,
-                            pessoa.nascimento.isoformat()
-                            if pessoa.nascimento is not None
-                            else None,
-                            int(pessoa.favorita),
-                        )
-                        for pessoa in pessoas
-                    ],
+            if not pessoas:
+                self._conexao.execute("DELETE FROM pessoas")
+                return
+            self._conexao.executemany(
+                """
+                INSERT INTO pessoas (id, nome, nascimento, favorita)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    nome=excluded.nome,
+                    nascimento=excluded.nascimento,
+                    favorita=excluded.favorita
+                """,
+                [
+                    (
+                        pessoa.id,
+                        pessoa.nome,
+                        pessoa.nascimento.isoformat()
+                        if pessoa.nascimento is not None
+                        else None,
+                        int(pessoa.favorita),
+                    )
+                    for pessoa in pessoas
+                ],
+            )
+            ids = {pessoa.id for pessoa in pessoas}
+            if ids:
+                self._conexao.execute(
+                    "CREATE TEMP TABLE IF NOT EXISTS _novos_ids_pessoas (id TEXT PRIMARY KEY)"
                 )
-                ids = {pessoa.id for pessoa in pessoas}
-                if ids:
-                    self._conexao.execute(
-                        "CREATE TEMP TABLE IF NOT EXISTS _novos_ids_pessoas (id TEXT PRIMARY KEY)"
-                    )
-                    self._conexao.execute("DELETE FROM _novos_ids_pessoas")
-                    self._conexao.executemany(
-                        "INSERT INTO _novos_ids_pessoas (id) VALUES (?)",
-                        [(identificador,) for identificador in ids],
-                    )
-                    self._conexao.execute(
-                        "DELETE FROM pessoas WHERE id NOT IN (SELECT id FROM _novos_ids_pessoas)"
-                    )
-                    self._conexao.execute("DROP TABLE _novos_ids_pessoas")
+                self._conexao.execute("DELETE FROM _novos_ids_pessoas")
+                self._conexao.executemany(
+                    "INSERT INTO _novos_ids_pessoas (id) VALUES (?)",
+                    [(identificador,) for identificador in ids],
+                )
+                self._conexao.execute(
+                    "DELETE FROM pessoas WHERE id NOT IN (SELECT id FROM _novos_ids_pessoas)"
+                )
+                self._conexao.execute("DROP TABLE _novos_ids_pessoas")
 
     def pessoas(self) -> list[Pessoa]:
         with self._lock:
