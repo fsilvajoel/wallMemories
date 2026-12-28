@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 
 import httpx
 
@@ -16,12 +17,17 @@ class ErroImmich(RuntimeError):
 class Immich:
     """Cliente da API oficial do Immich 4.0.1."""
 
+    _TAMANHO_PAGINA = 1000
+    _TAMANHO_LOTE = 500
+    _TIMEOUT_SEGUNDOS = 60.0
+
     def __init__(self, conta: Conta, transporte: httpx.BaseTransport | None = None) -> None:
         self._conta = conta
         self._cliente = httpx.Client(
             base_url=str(conta.url).rstrip("/") + "/api",
             headers={"x-api-key": conta.chave},
             transport=transporte,
+            timeout=self._TIMEOUT_SEGUNDOS,
         )
 
     def _variavel_chave(self) -> str:
@@ -39,75 +45,75 @@ class Immich:
     def meu_id(self) -> str:
         resposta = self._cliente.get("/users/me")
         self._verificar(resposta)
-        dados = resposta.json()
-        if not isinstance(dados, dict):
-            raise ErroImmich("Resposta inesperada de /users/me")
+        dados = cast("dict[str, object]", resposta.json())
         id_usuario = dados.get("id")
         if not isinstance(id_usuario, str):
             raise ErroImmich("Resposta inesperada de /users/me")
         return id_usuario
 
+    def _pagina_post(
+        self, caminho: str, corpo: dict[str, object]
+    ) -> Iterator[dict[str, object]]:
+        """Itera os itens de `assets.items`, paginando com `page` até `nextPage` ser nulo."""
+        proxima_pagina: str | None = None
+        while True:
+            if proxima_pagina is not None:
+                corpo["page"] = int(proxima_pagina)
+            resposta = self._cliente.post(caminho, json=corpo)
+            self._verificar(resposta)
+            pagina = cast("dict[str, object]", resposta.json())
+            assets = pagina.get("assets")
+            assets = assets if isinstance(assets, dict) else {}
+            itens = assets.get("items")
+            if isinstance(itens, list):
+                for item in itens:
+                    if isinstance(item, dict):
+                        yield item
+            proximo = assets.get("nextPage")
+            proxima_pagina = proximo if isinstance(proximo, str) else None
+            if proxima_pagina is None:
+                return
+
     def fotos(self) -> Iterator[Foto]:
         dono = self.meu_id()
-        cursor: str | None = None
-        while True:
-            corpo: dict[str, object] = {
-                "type": "IMAGE",
-                "withExif": True,
-                "withPeople": True,
-                "size": 1000,
-            }
-            if cursor is not None:
-                corpo["cursor"] = cursor
-            resposta = self._cliente.post("/search/metadata", json=corpo)
-            self._verificar(resposta)
-            dados = resposta.json()
-            itens = dados.get("assets", []) if isinstance(dados, dict) else []
-            for item in itens:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("ownerId") != dono:
-                    continue
-                if item.get("isTrashed") is True:
-                    continue
-                yield self._monta_foto(item)
-            proximo = dados.get("nextCursor") if isinstance(dados, dict) else None
-            cursor = proximo if isinstance(proximo, str) else None
-            if cursor is None:
-                break
+        corpo: dict[str, object] = {
+            "type": "IMAGE",
+            "withExif": True,
+            "withPeople": True,
+            "size": self._TAMANHO_PAGINA,
+        }
+        for item in self._pagina_post("/search/metadata", corpo):
+            if item.get("ownerId") != dono:
+                continue
+            if item.get("isTrashed") is True:
+                continue
+            if item.get("isOffline") is True:
+                continue
+            yield self._monta_foto(item)
 
     def pessoas(self) -> list[Pessoa]:
         lista: list[Pessoa] = []
-        cursor: str | None = None
+        pagina_num = 1
         while True:
-            params: dict[str, str] = {}
-            if cursor is not None:
-                params["cursor"] = cursor
+            params: dict[str, str] = {
+                "page": str(pagina_num),
+                "size": str(self._TAMANHO_PAGINA),
+            }
             resposta = self._cliente.get("/people", params=params)
             self._verificar(resposta)
-            dados = resposta.json()
-            if isinstance(dados, list):
-                pagina: list[object] = dados
-                proximo: str | None = None
-            elif isinstance(dados, dict):
-                pagina = dados.get("people", [])
-                if not isinstance(pagina, list):
-                    pagina = []
-                bruto_proximo = dados.get("nextCursor")
-                proximo = bruto_proximo if isinstance(bruto_proximo, str) else None
-            else:
-                pagina = []
-                proximo = None
-            for item in pagina:
+            dados = cast("dict[str, object]", resposta.json())
+            itens = dados.get("people")
+            itens = itens if isinstance(itens, list) else []
+            for item in itens:
                 if not isinstance(item, dict):
                     continue
-                if item.get("hidden") is True:
+                if item.get("isHidden") is True:
                     continue
                 nome = item.get("name")
                 if not isinstance(nome, str) or not nome.strip():
                     continue
                 nascimento: date | None = None
-                bruto_nascimento = item.get("birthday")
+                bruto_nascimento = item.get("birthDate")
                 if isinstance(bruto_nascimento, str):
                     try:
                         nascimento = date.fromisoformat(bruto_nascimento)
@@ -121,77 +127,100 @@ class Immich:
                         favorita=bool(item.get("isFavorite")),
                     )
                 )
-            cursor = proximo
-            if cursor is None:
+            proxima = dados.get("hasNextPage")
+            if proxima is not True:
                 break
+            pagina_num += 1
         return lista
 
     def rostos(self, foto_id: str) -> list[Rosto]:
         resposta = self._cliente.get("/faces", params={"id": foto_id})
         self._verificar(resposta)
         dados = resposta.json()
-        if isinstance(dados, list):
-            itens: list[object] = dados
-        elif isinstance(dados, dict):
-            itens = dados.get("faces", [])
-            if not isinstance(itens, list):
-                itens = []
-        else:
-            itens = []
+        itens = dados if isinstance(dados, list) else []
         saida: list[Rosto] = []
         for item in itens:
             if not isinstance(item, dict):
                 continue
-            largura = item.get("imageWidth") or item.get("largura") or 1
-            altura = item.get("imageHeight") or item.get("altura") or 1
-            try:
-                w = float(largura)
-                h = float(altura)
-            except (TypeError, ValueError):
-                w, h = 1.0, 1.0
-            if w == 0 or h == 0:
-                w, h = 1.0, 1.0
+            largura = item.get("imageWidth")
+            altura = item.get("imageHeight")
+            if isinstance(largura, int | float) and isinstance(altura, int | float):
+                total_x = float(largura)
+                total_y = float(altura)
+                if total_x == 0 or total_y == 0:
+                    total_x, total_y = 1.0, 1.0
+            else:
+                total_x, total_y = 1.0, 1.0
             saida.append(
                 Rosto(
-                    x1=float(item["x1"]) / w,
-                    y1=float(item["y1"]) / h,
-                    x2=float(item["x2"]) / w,
-                    y2=float(item["y2"]) / h,
+                    x1=self._fracao(item.get("boundingBoxX1"), total_x),
+                    y1=self._fracao(item.get("boundingBoxY1"), total_y),
+                    x2=self._fracao(item.get("boundingBoxX2"), total_x),
+                    y2=self._fracao(item.get("boundingBoxY2"), total_y),
                 )
             )
         return saida
 
+    @staticmethod
+    def _fracao(valor: object, total: float) -> float:
+        if not isinstance(valor, int | float):
+            return 0.0
+        try:
+            resultado = float(valor) / total
+        except (TypeError, ValueError):
+            return 0.0
+        return min(1.0, max(0.0, resultado))
+
     def buscar(self, texto: str, de: datetime, ate: datetime) -> list[str]:
-        resposta = self._cliente.post(
-            "/search/smart",
-            json={"text": texto, "after": de.isoformat(), "before": ate.isoformat()},
-        )
-        self._verificar(resposta)
-        return self._extrair_ids(resposta.json())
+        corpo: dict[str, object] = {
+            "query": texto,
+            "type": "IMAGE",
+            "takenAfter": self._com_z(de),
+            "takenBefore": self._com_z(ate),
+            "size": self._TAMANHO_PAGINA,
+        }
+        encontrados: list[str] = []
+        for item in self._pagina_post("/search/smart", corpo):
+            valor = item.get("id")
+            if isinstance(valor, str):
+                encontrados.append(valor)
+        return encontrados
+
+    def _com_z(self, momento: datetime) -> str:
+        if momento.tzinfo is None:
+            return momento.isoformat() + "Z"
+        return momento.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
     def previa(self, foto_id: str) -> bytes:
-        resposta = self._cliente.get(f"/assets/{foto_id}/thumbnail", params={"size": "preview"})
+        resposta = self._cliente.get(
+            f"/assets/{foto_id}/thumbnail", params={"size": "preview"}
+        )
         self._verificar(resposta)
         return resposta.content
 
     def baixar_original(self, foto_id: str, destino: Path) -> None:
-        resposta = self._cliente.get(f"/assets/{foto_id}/original")
-        self._verificar(resposta)
-        destino.write_bytes(resposta.content)
+        with self._cliente.stream("GET", f"/assets/{foto_id}/original") as resposta:
+            self._verificar(resposta)
+            destino_pai = destino.parent
+            if str(destino_pai):
+                destino_pai.mkdir(parents=True, exist_ok=True)
+            temporario = destino.with_name(destino.name + ".tmp")
+            try:
+                with temporario.open("wb") as arquivo:
+                    for bloco in resposta.iter_bytes():
+                        arquivo.write(bloco)
+            except BaseException:
+                temporario.unlink(missing_ok=True)
+                raise
+        temporario.replace(destino)
 
     def achar_album(self, nome: str) -> str | None:
-        resposta = self._cliente.get("/albums")
+        resposta = self._cliente.get(
+            "/albums", params={"name": nome, "isOwned": "true"}
+        )
         self._verificar(resposta)
         dados = resposta.json()
-        itens: list[object]
-        if isinstance(dados, list):
-            itens = dados
-        elif isinstance(dados, dict):
-            itens = dados.get("albums", [])
-            if not isinstance(itens, list):
-                itens = []
-        else:
-            itens = []
+        itens = dados if isinstance(dados, list) else []
         for item in itens:
             if not isinstance(item, dict):
                 continue
@@ -206,36 +235,31 @@ class Immich:
         return str(resposta.json()["id"])
 
     def ids_do_album(self, album_id: str) -> set[str]:
-        resposta = self._cliente.post(
-            "/search/metadata", json={"albumIds": [album_id], "type": "IMAGE"}
-        )
-        self._verificar(resposta)
-        return set(self._extrair_ids(resposta.json()))
+        corpo: dict[str, object] = {"albumIds": [album_id], "size": self._TAMANHO_PAGINA}
+        encontrados: set[str] = set()
+        for item in self._pagina_post("/search/metadata", corpo):
+            valor = item.get("id")
+            if isinstance(valor, str):
+                encontrados.add(valor)
+        return encontrados
 
     def adicionar_ao_album(self, album_id: str, ids: list[str]) -> None:
-        resposta = self._cliente.put(f"/albums/{album_id}/assets", json={"ids": ids})
-        self._verificar(resposta)
-
-    def _extrair_ids(self, dados: object) -> list[str]:
-        if isinstance(dados, list):
-            itens: list[object] = dados
-        elif isinstance(dados, dict):
-            itens = dados.get("assets", [])
-            if not isinstance(itens, list):
-                itens = []
-        else:
-            itens = []
-        saida: list[str] = []
-        for item in itens:
-            if isinstance(item, dict):
-                valor = item.get("id")
-            else:
-                valor = item
-            if isinstance(valor, str):
-                saida.append(valor)
-            elif valor is not None:
-                saida.append(str(valor))
-        return saida
+        for inicial in range(0, len(ids), self._TAMANHO_LOTE):
+            lote = ids[inicial : inicial + self._TAMANHO_LOTE]
+            resposta = self._cliente.put(
+                f"/albums/{album_id}/assets", json={"ids": lote}
+            )
+            self._verificar(resposta)
+            dados = resposta.json()
+            itens = dados if isinstance(dados, list) else []
+            for item in itens:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("success") is True:
+                    continue
+                if item.get("error") == "duplicate":
+                    continue
+                raise ErroImmich(f"Falha ao adicionar ao álbum {album_id}")
 
     def _hora_local(self, texto: str) -> datetime | None:
         try:
@@ -247,41 +271,39 @@ class Immich:
     def _monta_foto(self, item: dict[str, object]) -> Foto:
         exif = item.get("exifInfo")
         exif = exif if isinstance(exif, dict) else {}
-        date_original = exif.get("dateTimeOriginal")
-        local = item.get("localDateTime")
-        quando = self._hora_local(local) if date_original is not None and isinstance(local, str) else None
-
-        geo = exif.get("reverseGeocoding")
-        geo = geo if isinstance(geo, dict) else {}
-
-        gps = exif.get("gps")
-        gps = gps if isinstance(gps, dict) else {}
-
-        latitude = exif.get("gpsLatitude")
-        if latitude is None:
-            latitude = gps.get("latitude")
-        longitude = exif.get("gpsLongitude")
-        if longitude is None:
-            longitude = gps.get("longitude")
-
         make = exif.get("make")
-        modelo = exif.get("modelo") or exif.get("model")
+        model = exif.get("model")
+        time_zone = exif.get("timeZone")
+        local = item.get("localDateTime")
+        quando: datetime | None = None
+        if isinstance(local, str) and (make or model or time_zone):
+            quando = self._hora_local(local)
+
+        latitude = exif.get("latitude")
+        longitude = exif.get("longitude")
+        cidade = exif.get("city")
+        estado = exif.get("state")
+        pais = exif.get("country")
+
         camera: str | None = None
-        partes = [str(make) if isinstance(make, str) else "", str(modelo) if isinstance(modelo, str) else ""]
+        partes = [
+            str(make) if isinstance(make, str) else "",
+            str(model) if isinstance(model, str) else "",
+        ]
         texto = " ".join(partes).strip()
         if texto:
             camera = texto
 
-        largura = exif.get("imageWidth") or item.get("width")
-        altura = exif.get("imageHeight") or item.get("height")
-
-        nome_arquivo = item.get("fileName")
+        largura = item.get("width")
+        altura = item.get("height")
+        nome_arquivo = item.get("originalFileName")
         if not isinstance(nome_arquivo, str) or not nome_arquivo:
-            caminho = item.get("originalPath")
-            if isinstance(caminho, str) and caminho:
-                nome_arquivo = Path(caminho).name
-            else:
-                nome_arquivo = "sem-nome"
+            nome_arquivo = "sem-nome"
+        favorita = item.get("isFavorite")
+        duplicata_id = item.get("duplicateId")
+        checksum = item.get("checksum")
+        if not isinstance(checksum, str):
+            checksum = ""
 
         pessoas_ids: list[str] = []
         pessoas_item = item.get("people")
@@ -298,15 +320,15 @@ class Immich:
             quando=quando,
             largura=int(largura) if isinstance(largura, int | float) else 0,
             altura=int(altura) if isinstance(altura, int | float) else 0,
-            favorita=bool(item.get("isFavorite")),
+            favorita=bool(favorita),
             lat=float(latitude) if isinstance(latitude, int | float) else None,
             lon=float(longitude) if isinstance(longitude, int | float) else None,
-            cidade=_texto_opcional(geo.get("city")),
-            estado=_texto_opcional(geo.get("state")),
-            pais=_texto_opcional(geo.get("country")),
+            cidade=_texto_opcional(cidade),
+            estado=_texto_opcional(estado),
+            pais=_texto_opcional(pais),
             camera=camera,
-            duplicata_id=str(item["duplicateId"]) if isinstance(item.get("duplicateId"), str) else None,
-            checksum=str(item.get("checksum") or ""),
+            duplicata_id=duplicata_id if isinstance(duplicata_id, str) else None,
+            checksum=checksum,
             pessoas=tuple(pessoas_ids),
         )
 
