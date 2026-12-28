@@ -1,4 +1,5 @@
 .env
+!.env.example
 dados/
 .venv/
 __pycache__/
