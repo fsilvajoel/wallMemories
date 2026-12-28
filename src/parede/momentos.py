@@ -20,6 +20,9 @@ FAVORITAS_MIN = 2
 HORA_VIRADA = 4
 RAIO_TERRA_KM = 6371.0
 
+# Abreviações de mês em português, sem depender do locale.
+_MESES_PT = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+
 
 class Motivo(StrEnum):
     VIAGEM = "viagem"
@@ -109,20 +112,24 @@ def _dia_local(quando: datetime) -> date:
     return quando.date()
 
 
-def _pessoas_frequentes(fotos: list[Foto], pessoas: list[Pessoa]) -> list[str]:
-    """IDs das 10 pessoas que aparecem em mais dias distintos na conta."""
-    dias_por_pessoa: dict[str, set[date]] = {p.id: set() for p in pessoas}
+def pessoas_frequentes(fotos: list[Foto], limite: int = 10) -> list[str]:
+    """IDs das `limite` pessoas que aparecem em mais dias distintos na conta.
+
+    Conta a partir dos ids em `Foto.pessoas`, mesmo que a pessoa não exista
+    na lista de `Pessoa` da conta, e agrupa dias com virada às 4h.
+    """
+    dias_por_pessoa: dict[str, set[date]] = {}
     for foto in fotos:
         if foto.quando is None:
             continue
-        d = foto.quando.date()
+        d = _dia_local(foto.quando)
         for pid in foto.pessoas:
-            if pid in dias_por_pessoa:
-                dias_por_pessoa[pid].add(d)
+            dias = dias_por_pessoa.setdefault(pid, set())
+            dias.add(d)
     ordenados = sorted(
         dias_por_pessoa.items(), key=lambda item: (-len(item[1]), item[0])
     )
-    return [pid for pid, _ in ordenados[:10]]
+    return [pid for pid, _ in ordenados[:limite]]
 
 
 def _cidade_mais_frequente(fotos: list[Foto]) -> str | None:
@@ -174,6 +181,45 @@ def _tipo_feriado(dia: date) -> str:
     return "Ano Novo"
 
 
+def _dia_legivel(dia: date) -> str:
+    """Data curta em português, sem depender do locale: 14 jan 2023."""
+    return f"{dia.day} {_MESES_PT[dia.month - 1]} {dia.year}"
+
+
+def _feriado_viagem(fotos: list[Foto]) -> str | None:
+    """'Natal' ou 'Ano Novo' se a viagem incluir essas datas; None caso contrário.
+
+    Se incluir as duas, vence a que tiver mais fotos nas datas respectivas.
+    """
+    natal = sum(
+        1
+        for f in fotos
+        if f.quando is not None and (f.quando.month, f.quando.day) in ((12, 24), (12, 25))
+    )
+    ano_novo = sum(
+        1
+        for f in fotos
+        if f.quando is not None and (f.quando.month, f.quando.day) in ((12, 31), (1, 1))
+    )
+    if natal and ano_novo:
+        return "Natal" if natal >= ano_novo else "Ano Novo"
+    if natal:
+        return "Natal"
+    if ano_novo:
+        return "Ano Novo"
+    return None
+
+
+def _titulo_viagem(fotos: list[Foto]) -> str:
+    cidade = _cidade_mais_frequente(fotos)
+    if cidade is None:
+        return "Viagem"
+    feriado = _feriado_viagem(fotos)
+    if feriado is not None:
+        return f"{feriado} em {cidade}"
+    return f"Viagem: {cidade}"
+
+
 def _titulo_momento(
     motivos: tuple[Motivo, ...],
     dia: date,
@@ -181,24 +227,26 @@ def _titulo_momento(
     pessoas: list[Pessoa],
     fotos: list[Foto],
 ) -> str:
+    # Ordem de prioridade: DATA, ANIVERSARIO, VIAGEM, FERIADO, cidade, data.
+    if Motivo.DATA in motivos:
+        for foto in fotos:
+            if foto.quando is None:
+                continue
+            datas_dia = _datas_no_dia(_dia_local(foto.quando), datas)
+            if datas_dia:
+                return datas_dia[0].nome
     if Motivo.ANIVERSARIO in motivos:
         aniversariantes = _aniversariantes_no_dia(dia, pessoas)
         if aniversariantes:
-            return f"Aniversário de {aniversariantes[0].nome}"
-    if Motivo.DATA in motivos:
-        datas_dia = _datas_no_dia(dia, datas)
-        if datas_dia:
-            return datas_dia[0].nome
+            return "Aniversário de " + " e ".join(p.nome for p in aniversariantes)
+    if Motivo.VIAGEM in motivos:
+        return _titulo_viagem(fotos)
     if Motivo.FERIADO in motivos:
         return _tipo_feriado(dia)
-    if Motivo.VIAGEM in motivos:
-        cidade = _cidade_mais_frequente(fotos)
-        if cidade:
-            return f"Viagem: {cidade}"
     cidade = _cidade_mais_frequente(fotos)
     if cidade:
         return cidade
-    return dia.isoformat()
+    return _dia_legivel(dia)
 
 
 def detectar(
@@ -214,7 +262,7 @@ def detectar(
         return []
 
     casas = casa_por_ano(validas)
-    pessoas_top = _pessoas_frequentes(validas, pessoas)
+    pessoas_top = pessoas_frequentes(validas, 10)
 
     # --- Viagens ---
     por_tempo = sorted(validas, key=lambda f: cast(datetime, f.quando))
@@ -343,14 +391,28 @@ def detectar(
         if favoritas >= FAVORITAS_MIN:
             motivos_v.append(Motivo.FAVORITAS)
 
+        # DATA, ANIVERSARIO e FERIADO valem para a viagem quando qualquer dia
+        # dela tem pelo menos DIA_MIN_MOTIVO fotos na data.
+        dias_viagem: dict[date, list[Foto]] = {}
+        for f in membros:
+            dias_viagem.setdefault(_dia_local(cast(datetime, f.quando)), []).append(f)
         dia_inicio = inicio.date()
-        if _datas_no_dia(dia_inicio, datas):
+        if any(
+            len(grupo) >= DIA_MIN_MOTIVO and _datas_no_dia(dia, datas)
+            for dia, grupo in dias_viagem.items()
+        ):
             motivos_v.append(Motivo.DATA)
             nota += 4
-        if _aniversariantes_no_dia(dia_inicio, pessoas):
+        if any(
+            len(grupo) >= DIA_MIN_MOTIVO and _aniversariantes_no_dia(dia, pessoas)
+            for dia, grupo in dias_viagem.items()
+        ):
             motivos_v.append(Motivo.ANIVERSARIO)
             nota += 3
-        if _eh_feriado(dia_inicio):
+        if any(
+            len(grupo) >= DIA_MIN_MOTIVO and _eh_feriado(dia)
+            for dia, grupo in dias_viagem.items()
+        ):
             motivos_v.append(Motivo.FERIADO)
             nota += 1
 
