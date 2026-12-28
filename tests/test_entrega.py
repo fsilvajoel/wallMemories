@@ -324,8 +324,8 @@ def test_titulo_sem_acentos_e_limite_50(tmp_path: Path) -> None:
     nome = nomes[0]
     assert nome.startswith("2023-01-14_")
     parte = nome[len("2023-01-14_"):]
-    titulo_parte = parte.rsplit("_", 1)[0]
-    assert len(titulo_parte) <= 50
+    titulo_parte = parte.split("_")[0]
+    assert 20 < len(titulo_parte) <= 50
     assert "Ã" not in nome and "@" not in nome and "#" not in nome
     assert ".jpg" in nome or ".png" in nome
 
@@ -360,3 +360,21 @@ def test_entrega_retorna_tipos_corretos(tmp_path: Path) -> None:
     assert isinstance(resumo.sobras_no_album, list)
     assert isinstance(resumo.falhas, list)
     assert isinstance(resumo.repetidos, list)
+
+
+def test_polaroid_de_original_heic_nao_e_apagada(tmp_path: Path) -> None:
+    banco = _banco(tmp_path, [_revisao("m1")], [_foto("f1", nome_arquivo="IMG_1.HEIC")])
+    entregar(ImmichFalso(), banco, tmp_path / "saida", sem_album=True)
+    assert [a.suffix for a in (tmp_path / "saida/originais").iterdir()] == [".HEIC"]
+    assert [a.suffix for a in (tmp_path / "saida/polaroids").iterdir()] == [".jpg"]
+
+
+def test_foto_trocada_baixa_o_original_novo(tmp_path: Path) -> None:
+    banco = _banco(tmp_path, [_revisao("m1")], [_foto("f1"), _foto("f2")])
+    immich = ImmichFalso()
+    entregar(immich, banco, tmp_path / "saida", sem_album=True)
+    banco.salvar_revisao(_revisao("m1", escolhidas=("f2",)))
+    entregar(immich, banco, tmp_path / "saida", sem_album=True)
+    assert immich.baixados == ["f1", "f2"]
+    assert len(list((tmp_path / "saida/originais").iterdir())) == 1
+    assert len(list((tmp_path / "saida/polaroids").iterdir())) == 1

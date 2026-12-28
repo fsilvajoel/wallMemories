@@ -31,20 +31,17 @@ def _slug_titulo(titulo: str) -> str:
 
 
 def _nome_arquivo(
-    data: str, titulo_slug: str, indice: int, extensao: str, usados: set[str]
+    data: str, titulo_slug: str, indice: int, sufixo: str, extensao: str, usados: set[str]
 ) -> str:
-    """Nome `AAAA-MM-DD_titulo_N.ext`, garante nunca repetir um ja usado."""
-    nome = f"{data}_{titulo_slug}_{indice}{extensao}"
-    if nome not in usados:
-        usados.add(nome)
-        return nome
+    """Nome `AAAA-MM-DD_titulo_N_id.ext`; nunca repete um já usado, nem mudando só a extensão."""
+    raiz = f"{data}_{titulo_slug}_{indice}{sufixo}"
+    candidata = raiz
     n = 2
-    while True:
-        candidato = f"{data}_{titulo_slug}_{indice}_{n}{extensao}"
-        if candidato not in usados:
-            usados.add(candidato)
-            return candidato
+    while candidata in usados:
+        candidata = f"{raiz}_{n}"
         n += 1
+    usados.add(candidata)
+    return candidata + extensao
 
 
 def entregar(
@@ -93,7 +90,8 @@ def entregar(
             ids_no_album = immich.ids_do_album(album_id)
 
     nomes_usados: set[str] = set()
-    entregues: set[str] = set()  # nomes de arquivos desta rodada
+    nomes_originais: set[str] = set()  # arquivos desta rodada, por pasta
+    nomes_polaroids: set[str] = set()
     entregues_ids: set[str] = set()  # ids de fotos entregues com sucesso
     falhas: list[str] = []
     qtd_fotos = 0
@@ -108,8 +106,13 @@ def entregar(
                 falhas.append(f"foto nao encontrada: {foto_id}")
                 continue
             extensao = Path(foto.nome_arquivo).suffix
-            nome = _nome_arquivo(data, titulo_slug, indice, extensao, nomes_usados)
-            entregues.add(nome)
+            # O id no nome impede reaproveitar o original de outra foto depois de uma troca.
+            nome = _nome_arquivo(
+                data, titulo_slug, indice, f"_{foto_id[:8]}", extensao, nomes_usados
+            )
+            raiz = Path(nome).stem
+            nomes_originais.add(nome)
+            nomes_polaroids.add(f"{raiz}.jpg")
             caminho_original = originais / nome
             if not caminho_original.exists():
                 try:
@@ -127,7 +130,6 @@ def entregar(
                 else Corte(x=corte_tupla[0], y=corte_tupla[1], lado=corte_tupla[2])
             )
             texto = revisao.legendas.get(foto_id, "")
-            raiz = nome[: -len(extensao)] if extensao else nome
             destino_polaroid = polaroids / (raiz + ".jpg")
             try:
                 montar(caminho_original, corte, texto, destino_polaroid)
@@ -148,11 +150,9 @@ def entregar(
             immich.adicionar_ao_album(album_id, novas_ids_album)
 
     # Apagar arquivos de rodadas anteriores que nao fazem mais parte da selecao.
-    for pasta_arquivos in (originais, polaroids):
-        if not pasta_arquivos.is_dir():
-            continue
+    for pasta_arquivos, atuais in ((originais, nomes_originais), (polaroids, nomes_polaroids)):
         for arquivo in pasta_arquivos.iterdir():
-            if arquivo.is_file() and arquivo.name not in entregues:
+            if arquivo.is_file() and arquivo.name not in atuais:
                 arquivo.unlink()
 
     return ResumoEntrega(

@@ -56,16 +56,15 @@ sem datas especiais). Exemplo inventado:
 
 ```toml
 [[datas]]
-nome = "Aniversario Joel"
+nome = "Dia da mudança"
 dia = 14
 mes = 1
-ano = null
+ano = 2020  # opcional: sem o ano, vale para todos
 
 [[datas]]
 nome = "Natal"
 dia = 25
 mes = 12
-ano = null
 ```
 
 ## Os quatro comandos
@@ -83,7 +82,7 @@ independentemente. O comando `entregar` aceita `--album <nome>` (padrão
 `--mesmo-sem-local` (entrega mesmo quando há foto aprovada sem local).
 
 Saída da entrega em `dados/<conta>/entrega/originais/` e
-`dados/<conta>/entrega/polaroids/`, com nomes `AAAA-MM-DD_titulo_N.ext`.
+`dados/<conta>/entrega/polaroids/`, com nomes `AAAA-MM-DD_titulo_N_id.ext`.
 
 ## O que o programa nunca faz
 

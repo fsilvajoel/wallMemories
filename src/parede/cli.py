@@ -28,6 +28,11 @@ def _outros_bancos(conta_nome: str) -> dict[str, Banco]:
     return outros
 
 
+def _progresso(feitas: int, total: int) -> None:
+    if feitas % 100 == 0 or feitas == total:
+        print(f"medindo fotos: {feitas}/{total}", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="parede", description="Parede de memorias")
     sub = parser.add_subparsers(dest="comando", required=True)
@@ -74,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.comando == "analisar":
         datas = carregar_datas(conta)
         outros = _outros_bancos(args.conta)
-        n = analisar(immich, banco, datas, outros)
+        n = analisar(immich, banco, datas, outros, avisar=_progresso)
         print(f"analisar: {n} revisoes salvas")
         return 0
 

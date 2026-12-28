@@ -4,6 +4,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 
 from .banco import Banco
@@ -90,10 +91,27 @@ class ImagensImmich:
             raise ValueError(f"id de foto invalido: {foto_id!r}")
 
 
+@dataclass(frozen=True)
+class _OutraConta:
+    checksums: set[str]
+    revisoes: list[tuple[Revisao, str | None]]  # revisão e cidade mais frequente
+
+
+def _ler_outra_conta(banco: Banco) -> _OutraConta:
+    por_id = {f.id: f for f in banco.fotos()}
+    return _OutraConta(
+        checksums={f.checksum for f in por_id.values() if f.checksum},
+        revisoes=[
+            (r, _cidade_mais_frequente([por_id[i] for i in (*r.escolhidas, *r.reservas) if i in por_id]))
+            for r in banco.revisoes()
+        ],
+    )
+
+
 def _repetido_em(
     momento: Momento,
     fotos_por_id: dict[str, Foto],
-    outros_dados: dict[str, dict[str, object]],
+    outras: dict[str, _OutraConta],
 ) -> str | None:
     membros = [
         fotos_por_id[fid] for fid in momento.fotos if fid in fotos_por_id
@@ -101,23 +119,17 @@ def _repetido_em(
     checksums = {f.checksum for f in membros if f.checksum}
     cidade = _cidade_mais_frequente(membros)
 
-    for nome_outra, dados in outros_dados.items():
-        checksums_outra: set[str] = set(dados["checksums"])  # type: ignore[assignment]
-        if checksums & checksums_outra:
-            return nome_outra
-        if cidade is None:
-            continue
-        revisoes_outra: list[Revisao] = dados["revisoes"]  # type: ignore[assignment]
-        cidades_revisoes: dict[str, str | None] = dados["cidades_revisoes"]  # type: ignore[assignment]
-        for outra_revisao in revisoes_outra:
-            if not (
-                momento.inicio <= outra_revisao.fim
-                and outra_revisao.inicio <= momento.fim
+    for nome, outra in outras.items():
+        if checksums & outra.checksums:
+            return nome
+        for revisao, cidade_outra in outra.revisoes:
+            if (
+                cidade is not None
+                and cidade == cidade_outra
+                and momento.inicio <= revisao.fim
+                and revisao.inicio <= momento.fim
             ):
-                continue
-            if cidades_revisoes.get(outra_revisao.id) != cidade:
-                continue
-            return nome_outra
+                return nome
     return None
 
 
@@ -161,10 +173,9 @@ def analisar(
             if qualidade is not None:
                 qualidades[foto_id] = qualidade
                 banco.salvar_qualidade(foto_id, qualidade)
-                medidas_feitas += 1
-
-    if avisar is not None:
-        avisar(medidas_feitas, len(para_medir))
+            medidas_feitas += 1
+            if avisar is not None:
+                avisar(medidas_feitas, len(para_medir))
 
     revisoes_existentes = {r.id: r for r in banco.revisoes()}
     ids_momentos_atuais = {m.id for m in momentos}
@@ -173,33 +184,12 @@ def analisar(
         if id_revisao not in ids_momentos_atuais and not revisao.editado and revisao.estado == Estado.NOVO:
             banco.excluir_revisao(id_revisao)
 
-    # Precompute outros accounts' data: checksums and cidades, once before the loop.
-    outros_dados: dict[str, dict[str, object]] = {}
-    for nome_outra, outro_banco in outros.items():
-        fotos_outra = outro_banco.fotos()
-        fotos_por_id_outra = {f.id: f for f in fotos_outra}
-        checksums_outra = {f.checksum for f in fotos_outra if f.checksum}
-        revisoes_outra = outro_banco.revisoes()
-        cidades_revisoes: dict[str, str | None] = {}
-        for rev in revisoes_outra:
-            ids_rev = set(rev.escolhidas) | set(rev.reservas)
-            fotos_rev = [
-                fotos_por_id_outra[fid]
-                for fid in ids_rev
-                if fid in fotos_por_id_outra
-            ]
-            cidades_revisoes[rev.id] = _cidade_mais_frequente(fotos_rev)
-        outros_dados[nome_outra] = {
-            "checksums": checksums_outra,
-            "revisoes": revisoes_outra,
-            "cidades_revisoes": cidades_revisoes,
-        }
-
+    outras = {nome: _ler_outra_conta(outro) for nome, outro in outros.items()}
     contador = 0
 
     for momento in momentos:
         fotos_momento = [
-            f for f in fotos if f.id in momento.fotos and f.id in qualidades
+            fotos_por_id[i] for i in momento.fotos if i in fotos_por_id and i in qualidades
         ]
         if not fotos_momento:
             continue
@@ -277,7 +267,7 @@ def analisar(
             legendas=legendas,
             cortes=cortes,
             sem_local=tuple(sem_local),
-            repetido_em=_repetido_em(momento, fotos_por_id, outros_dados),
+            repetido_em=_repetido_em(momento, fotos_por_id, outras),
         )
         banco.salvar_revisao(revisao)
         contador += 1

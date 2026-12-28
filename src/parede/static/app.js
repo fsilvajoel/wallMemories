@@ -390,7 +390,6 @@ function initMomento() {
         document.removeEventListener("pointermove", mover);
         document.removeEventListener("pointerup", parar);
         document.removeEventListener("pointercancel", parar);
-        e.currentTarget.releasePointerCapture(e.pointerId);
       };
 
       document.addEventListener("pointermove", mover);
