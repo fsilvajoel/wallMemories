@@ -102,15 +102,51 @@ def editar_titulo(r: Revisao, titulo: str) -> Revisao:
 def ajustar_corte(r: Revisao, foto: Foto, corte: CorteXYL) -> Revisao:
     _exigir_na_revisao(r, foto.id)
     x, y, lado = corte
-    if not (0.0 <= x <= 1.0) or not (0.0 <= y <= 1.0):
-        raise ValueError("canto do corte fora dos limites da foto")
-    if not (0.0 < lado <= 1.0):
+    if lado <= 0.0:
         raise ValueError("tamanho do corte fora dos limites")
+    lado_ajustado = False
+    if x < 0.0:
+        if x < -0.01:
+            raise ValueError("canto do corte fora dos limites da foto")
+        x = 0.0
+    elif x > 1.0:
+        if x > 1.01:
+            raise ValueError("canto do corte fora dos limites da foto")
+        x = 1.0
+    if y < 0.0:
+        if y < -0.01:
+            raise ValueError("canto do corte fora dos limites da foto")
+        y = 0.0
+    elif y > 1.0:
+        if y > 1.01:
+            raise ValueError("canto do corte fora dos limites da foto")
+        y = 1.0
+    if lado > 1.0:
+        if lado > 1.01:
+            raise ValueError("tamanho do corte fora dos limites")
+        lado = 1.0
+        lado_ajustado = True
     limite = min(foto.largura, foto.altura)
-    if x * foto.largura + lado * limite > foto.largura + 0.001:
-        raise ValueError("corte sai dos limites horizontais da foto")
-    if y * foto.altura + lado * limite > foto.altura + 0.001:
-        raise ValueError("corte sai dos limites verticais da foto")
+    espaco_h = foto.largura - lado * limite
+    if x * foto.largura > espaco_h:
+        if lado_ajustado:
+            lado = (foto.largura - x * foto.largura) / limite
+        elif x > 0.0:
+            if x * foto.largura > espaco_h + 0.01 * foto.largura:
+                raise ValueError("corte sai dos limites horizontais da foto")
+            x = espaco_h / foto.largura
+        else:
+            raise ValueError("corte sai dos limites horizontais da foto")
+    espaco_v = foto.altura - lado * limite
+    if y * foto.altura > espaco_v:
+        if lado_ajustado:
+            lado = (foto.altura - y * foto.altura) / limite
+        elif y > 0.0:
+            if y * foto.altura > espaco_v + 0.01 * foto.altura:
+                raise ValueError("corte sai dos limites verticais da foto")
+            y = espaco_v / foto.altura
+        else:
+            raise ValueError("corte sai dos limites verticais da foto")
     cortes = dict(r.cortes)
     cortes[foto.id] = (x, y, lado)
     return replace(r, cortes=cortes, editado=True)

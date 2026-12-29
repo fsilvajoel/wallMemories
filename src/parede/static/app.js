@@ -421,13 +421,9 @@ function initMomento() {
   document.getElementById("corte-salvar").addEventListener("click", async () => {
     if (!fotoEmEdicao || !estadoCorte || !quadrado || !containerCorte) return;
     try {
-      const rect = containerCorte.getBoundingClientRect();
-      const L = rect.width;
-      const A = rect.height;
-      const S = quadrado.offsetWidth || 0;
-      const x = parseFloat(quadrado.style.left) / L;
-      const y = parseFloat(quadrado.style.top) / A;
-      const lado = S / Math.min(L, A);
+      const x = estadoCorte.x;
+      const y = estadoCorte.y;
+      const lado = estadoCorte.lado;
       const resposta = await enviarAcao(`/momento/${momento}/corte`, {
         foto_id: fotoEmEdicao,
         corte: [x, y, lado],
