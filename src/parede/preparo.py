@@ -88,7 +88,7 @@ class Preparo:
             self._situacao = Situacao(
                 Fase.PARADO, 0, 0, 0, _MENSAGENS[Fase.PARADO]
             )
-            self._thread = threading.Thread(target=self._rodar, name="preparo")
+            self._thread = threading.Thread(target=self._rodar, name="preparo", daemon=True)
             self._thread.start()
 
     def situacao(self) -> Situacao:

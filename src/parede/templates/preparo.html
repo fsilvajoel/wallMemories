@@ -6,10 +6,10 @@
 <title>Preparo</title>
 <link rel="stylesheet" href="/static/preparo.css">
 </head>
-<body data-pagina="preparo" data-nome="" data-base="">
+<body data-pagina="preparo" data-nome="{{ nome }}" data-base="{{ base }}">
   <div id="erro" hidden></div>
   <header class="cabecalho">
-    <h1>Parede de memórias</h1>
+    <h1>Parede de memórias — {{ nome }}</h1>
   </header>
   <main>
     <p class="aviso">O preparo leva alguns minutos. Você pode fechar a página e voltar depois.</p>

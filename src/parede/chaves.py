@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import httpx
@@ -35,9 +36,9 @@ def salvar_chave(pasta: Path, chave: str) -> None:
     caminho = pasta / "chave"
     temporario = caminho.with_name(caminho.name + ".tmp")
     try:
-        with temporario.open("w", encoding="utf-8") as arquivo:
+        fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
             arquivo.write(chave)
-        temporario.chmod(0o600)
         temporario.replace(caminho)
     except BaseException:
         temporario.unlink(missing_ok=True)

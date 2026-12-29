@@ -32,6 +32,40 @@ def _mesmas(
     return _hamming(qa.dhash, qb.dhash) <= 10
 
 
+def _indexar_fotos(
+    fotos: list[Foto],
+) -> tuple[dict[str, list[Foto]], dict[int, list[Foto]]]:
+    """Índice por checksum e por segundo do quando."""
+    por_checksum: dict[str, list[Foto]] = {}
+    por_segundo: dict[int, list[Foto]] = {}
+    for f in fotos:
+        if f.checksum:
+            por_checksum.setdefault(f.checksum, []).append(f)
+        if f.quando is not None:
+            por_segundo.setdefault(int(f.quando.timestamp()), []).append(f)
+    return por_checksum, por_segundo
+
+
+def _tem_correspondente(
+    foto: Foto,
+    qualidades: dict[str, Qualidade],
+    por_checksum: dict[str, list[Foto]],
+    por_segundo: dict[int, list[Foto]],
+    qualidades_outra: dict[str, Qualidade],
+) -> bool:
+    """True se `foto` tem correspondente nos índices da outra conta."""
+    if foto.checksum and foto.checksum in por_checksum:
+        return True
+    if foto.quando is None:
+        return False
+    segundo = int(foto.quando.timestamp())
+    for s in range(segundo - 2, segundo + 3):
+        for cand in por_segundo.get(s, []):
+            if _mesmas(foto, cand, qualidades, qualidades_outra):
+                return True
+    return False
+
+
 def _fotos_da_revisao(revisao: Revisao, fotos: dict[str, Foto]) -> list[Foto]:
     return [fotos[fid] for fid in (*revisao.escolhidas, *revisao.reservas) if fid in fotos]
 
@@ -43,16 +77,19 @@ def _deve_marcar_com(
     revisoes_outra: list[Revisao],
     fotos_outra: dict[str, Foto],
     qualidades_outra: dict[str, Qualidade],
+    indice_outra: tuple[dict[str, list[Foto]], dict[int, list[Foto]]],
 ) -> bool:
+    por_checksum_outra, por_segundo_outra = indice_outra
     for outra in revisoes_outra:
         fotos_outra_rev = _fotos_da_revisao(outra, fotos_outra)
         if not fotos_outra_rev:
             continue
         # Condição 1: alguma foto escolhida ou reserva é a mesma
         if any(
-            _mesmas(fa, fb, qualidades_revisao, qualidades_outra)
+            _tem_correspondente(
+                fa, qualidades_revisao, por_checksum_outra, por_segundo_outra, qualidades_outra
+            )
             for fa in fotos_revisao
-            for fb in fotos_outra_rev
         ):
             return True
         # Condição 2: período cruza e cidade mais frequente igual e não nula
@@ -77,12 +114,15 @@ def cruzar(bancos: dict[str, Banco]) -> int:
     fotos_por_conta: dict[str, dict[str, Foto]] = {}
     qualidades_por_conta: dict[str, dict[str, Qualidade]] = {}
     revisoes_por_conta: dict[str, list[Revisao]] = {}
+    indices_por_conta: dict[str, tuple[dict[str, list[Foto]], dict[int, list[Foto]]]] = {}
 
     for nome in nomes:
         banco = bancos[nome]
-        fotos_por_conta[nome] = {f.id: f for f in banco.fotos()}
+        fotos = list(banco.fotos())
+        fotos_por_conta[nome] = {f.id: f for f in fotos}
         qualidades_por_conta[nome] = banco.qualidades()
         revisoes_por_conta[nome] = banco.revisoes()
+        indices_por_conta[nome] = _indexar_fotos(fotos)
 
     desejadas: dict[str, dict[str, str | None]] = {}
 
@@ -101,6 +141,7 @@ def cruzar(bancos: dict[str, Banco]) -> int:
                     revisoes_por_conta[nome_b],
                     fotos_por_conta[nome_b],
                     qualidades_por_conta[nome_b],
+                    indices_por_conta[nome_b],
                 ):
                     marca = nome_b
             desejadas[nome_a][rev_a.id] = marca
@@ -131,15 +172,16 @@ def fotos_em_comum(bancos: dict[str, Banco], conta: str) -> dict[str, str]:
     for outro_nome, outro_banco in bancos.items():
         if outro_nome == conta:
             continue
-        fotos_outra = {f.id: f for f in outro_banco.fotos()}
+        fotos_outra_list = list(outro_banco.fotos())
+        por_checksum, por_segundo = _indexar_fotos(fotos_outra_list)
         qualidades_outra = outro_banco.qualidades()
 
         for foto_id, foto in fotos_conta.items():
             if foto_id in resultado:
                 continue
-            for outra_foto in fotos_outra.values():
-                if _mesmas(foto, outra_foto, qualidades_conta, qualidades_outra):
-                    resultado[foto_id] = outro_nome
-                    break
+            if _tem_correspondente(
+                foto, qualidades_conta, por_checksum, por_segundo, qualidades_outra
+            ):
+                resultado[foto_id] = outro_nome
 
     return resultado
