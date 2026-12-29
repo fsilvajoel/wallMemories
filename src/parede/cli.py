@@ -6,7 +6,6 @@ from pathlib import Path
 
 from .analise import analisar
 from .banco import Banco
-from .chaves import carregar_chave
 from .coleta import coletar
 from .config import carregar_conta, carregar_datas, nome_exibido, variaveis_env
 from .cruzamento import cruzar
@@ -37,16 +36,10 @@ def _progresso(feitas: int, total: int) -> None:
 
 def _carregar_portal_contas() -> list[ContaPortal]:
     contas: list[ContaPortal] = []
+    env = variaveis_env()
     for nome in _CONTAS:
         pasta = RAIZ / "dados" / nome
-        # Lê a chave do .env se houver
-        env = variaveis_env()
         chave_env = env.get(f"IMMICH_KEY_{nome.upper()}", "")
-        # Se não tem no .env, tenta ler do arquivo
-        if not chave_env:
-            chave_arquivo = carregar_chave(pasta)
-            if chave_arquivo is not None:
-                chave_env = chave_arquivo
         contas.append(
             ContaPortal(
                 slug=nome,

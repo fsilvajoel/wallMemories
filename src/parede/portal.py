@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -13,9 +14,11 @@ from fastapi.templating import Jinja2Templates
 from .analise import ImagensImmich
 from .banco import Banco
 from .chaves import ErroChave, carregar_chave, salvar_chave, validar_chave
+from .config import carregar_datas
 from .cruzamento import cruzar, fotos_em_comum
+from .immich import ErroImmich, Immich
 from .preparo import Fase, Preparo, pronto, tarefa_de_preparo
-from .tipos import Conta, DataEspecial
+from .tipos import Conta
 from .web import criar_app
 
 _DIR = Path(__file__).resolve().parent
@@ -30,6 +33,341 @@ class ContaPortal:
     chave_env: str
 
 
+class _EstadoConta:
+    """Estado mutável compartilhado entre setup e revisão de uma conta."""
+
+    def __init__(self, conta: ContaPortal) -> None:
+        self.conta = conta
+        self.preparo: Preparo | None = None
+        self.banco: Banco | None = None
+        self.id_usuario: str | None = None
+        self.sub_app: FastAPI | None = None
+        self.comum_cache: dict[str, str] = {}
+        self.comum_calculado = False
+
+
+class PaginaConta:
+    """App ASGI por conta: alterna entre setup e revisão conforme o estado.
+
+    É montada com app.mount("/" + slug, pagina) e não usa request._send
+    nem rotas "/{slug}/..." no app principal. Repassa scope, receive, send
+    ao app correto (setup ou revisão) conforme a chave e o estado de preparo.
+    """
+
+    def __init__(
+        self,
+        conta: ContaPortal,
+        estado: _EstadoConta,
+        immich_url: str,
+        transporte: httpx.BaseTransport | None,
+        contas: list[ContaPortal],
+        estados: dict[str, _EstadoConta],
+        nomes_dict: dict[str, str],
+    ) -> None:
+        self._conta = conta
+        self._estado = estado
+        self._immich_url = immich_url
+        self._transporte = transporte
+        self._contas = contas
+        self._estados = estados
+        self._nomes_dict = nomes_dict
+        self._setup_app = self._criar_app_setup()
+
+    def _tem_chave(self) -> str | None:
+        """Retorna a chave efetiva: chave_env ou carregar_chave(pasta), consultada a cada pedido."""
+        if self._conta.chave_env:
+            return self._conta.chave_env
+        return carregar_chave(self._conta.pasta)
+
+    def _get_banco(self) -> Banco | None:
+        if self._estado.banco is None:
+            caminho = self._conta.pasta / "parede.db"
+            if caminho.is_file():
+                self._estado.banco = Banco(caminho)
+        return self._estado.banco
+
+    def _esta_pronta(self) -> bool:
+        if self._tem_chave() is None:
+            return False
+        banco = self._get_banco()
+        tem_revisoes = False
+        if banco is not None:
+            tem_revisoes = len(list(banco.revisoes())) > 0
+        return pronto(self._conta.pasta, tem_revisoes)
+
+    def _preparo_rodando(self) -> bool:
+        p = self._estado.preparo
+        if p is None:
+            return False
+        return p.situacao().fase not in (Fase.PARADO, Fase.PRONTO, Fase.ERRO)
+
+    def _deve_usar_revisao(self) -> bool:
+        """Concede revisão se: tem chave, está pronto e o preparo não está rodando."""
+        if self._preparo_rodando():
+            return False
+        return self._esta_pronta()
+
+    def _criar_app_setup(self) -> FastAPI:
+        setup = FastAPI()
+
+        @setup.get("/")
+        async def setup_raiz(request: Request) -> Response:
+            base = request.scope.get("root_path", "")
+            chave = self._tem_chave()
+            if chave is None:
+                return templates.TemplateResponse(
+                    request=request,
+                    name="chave.html",
+                    context={
+                        "nome": self._conta.nome,
+                        "base": base,
+                        "immich_url": self._immich_url,
+                    },
+                )
+            if self._esta_pronta():
+                return RedirectResponse(url=base + "/", status_code=307)
+            return templates.TemplateResponse(
+                request=request,
+                name="preparo.html",
+                context={"nome": self._conta.nome, "base": base},
+            )
+
+        @setup.post("/chave")
+        async def setup_chave(request: Request) -> Response:
+            if request.headers.get("X-Parede") != "1":
+                return JSONResponse(
+                    {"erro": "cabeçalho X-Parede obrigatório"}, status_code=403
+                )
+
+            if self._tem_chave() is not None:
+                return JSONResponse(
+                    {"erro": "conta já tem chave"}, status_code=409
+                )
+
+            try:
+                body = await request.json()
+            except ValueError:
+                return JSONResponse({"erro": "JSON inválido"}, status_code=400)
+
+            chave = body.get("chave")
+            if not isinstance(chave, str):
+                return JSONResponse({"erro": "chave obrigatória"}, status_code=400)
+
+            # donos_existentes: consultar meu_id() de TODAS as outras contas com chave,
+            # inclusive as que vêm de chave_env ou de arquivo gravado antes.
+            # Se uma consulta falhar, responde 502 e não salva.
+            donos: set[str] = set()
+            for outro in self._contas:
+                if outro.slug == self._conta.slug:
+                    continue
+                outro_chave = outro.chave_env or carregar_chave(outro.pasta)
+                if outro_chave is None:
+                    # Conta sem chave; não conta como dono, mas continua o loop
+                    continue
+                try:
+                    conta_obj = Conta(
+                        nome=outro.slug,
+                        url=self._immich_url,
+                        chave=outro_chave,
+                        pasta=outro.pasta,
+                    )
+                    immich_outro = Immich(conta_obj, transporte=self._transporte)
+                    id_usuario = immich_outro.meu_id()
+                    donos.add(id_usuario)
+                except (ErroChave, httpx.RequestError, ErroImmich):
+                    return JSONResponse(
+                        {"erro": "falha ao consultar outras contas"}, status_code=502
+                    )
+
+            try:
+                id_usuario = validar_chave(
+                    self._immich_url, chave, donos, self._transporte
+                )
+            except ErroChave as exc:
+                return JSONResponse({"erro": str(exc)}, status_code=400)
+            except httpx.RequestError:
+                return JSONResponse(
+                    {"erro": "falha de rede ao validar chave"}, status_code=502
+                )
+
+            salvar_chave(self._conta.pasta, chave)
+            self._estado.id_usuario = id_usuario
+            self._estado.comum_cache = {}
+            self._estado.comum_calculado = False
+            self._estado.sub_app = None  # invalida sub-app para recriar com nova chave
+
+            return JSONResponse({"ok": True})
+
+        @setup.get("/preparo/status")
+        async def setup_preparo_status() -> Response:
+            if self._estado.preparo is None:
+                return JSONResponse(
+                    {
+                        "fase": "parado",
+                        "feitas": 0,
+                        "total": 0,
+                        "percentual": 0,
+                        "mensagem": "Parado",
+                    }
+                )
+            situacao = self._estado.preparo.situacao()
+            return JSONResponse(
+                {
+                    "fase": situacao.fase.value,
+                    "feitas": situacao.feitas,
+                    "total": situacao.total,
+                    "percentual": situacao.percentual,
+                    "mensagem": situacao.mensagem,
+                }
+            )
+
+        @setup.post("/preparo/iniciar")
+        async def setup_preparo_iniciar(request: Request) -> Response:
+            if request.headers.get("X-Parede") != "1":
+                return JSONResponse(
+                    {"erro": "cabeçalho X-Parede obrigatório"}, status_code=403
+                )
+
+            chave = self._tem_chave()
+            if chave is None:
+                return JSONResponse({"erro": "conta sem chave"}, status_code=400)
+
+            if self._estado.preparo is None:
+                banco = self._get_banco()
+                if banco is None:
+                    caminho = self._conta.pasta / "parede.db"
+                    caminho.parent.mkdir(parents=True, exist_ok=True)
+                    self._estado.banco = Banco(caminho)
+                    banco = self._estado.banco
+
+                outros: dict[str, Banco] = {}
+                for outro in self._contas:
+                    if outro.slug == self._conta.slug:
+                        continue
+                    bp = outro.pasta / "parede.db"
+                    if bp.is_file():
+                        estado_outro = self._estados[outro.slug]
+                        if estado_outro.banco is None:
+                            estado_outro.banco = Banco(bp)
+                        outros[outro.slug] = estado_outro.banco
+
+                im = Immich(
+                    Conta(
+                        nome=self._conta.slug,
+                        url=self._immich_url,
+                        chave=chave,
+                        pasta=self._conta.pasta,
+                    ),
+                    transporte=self._transporte,
+                )
+
+                def tarefa_com_datas(
+                    avisar: Callable[[Fase, int, int], None],
+                ) -> None:
+                    conta_obj = Conta(
+                        nome=self._conta.slug,
+                        url=self._immich_url,
+                        chave=chave,
+                        pasta=self._conta.pasta,
+                    )
+                    datas = carregar_datas(conta_obj)
+                    t = tarefa_de_preparo(im, banco, datas, outros)
+                    t(avisar)
+                    _após_preparo(self._contas, self._estados)
+
+                self._estado.preparo = Preparo(self._conta.pasta, tarefa_com_datas)
+
+            self._estado.preparo.iniciar()
+            return JSONResponse({"ok": True})
+
+        @setup.middleware("http")
+        async def redirecionar_desconhecido(
+            request: Request, chamar: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            resposta = await chamar(request)
+            if resposta.status_code == 404:
+                base = request.scope.get("root_path", "")
+                return RedirectResponse(url=base + "/", status_code=307)
+            return resposta
+
+        return setup
+
+    def _get_revisao_app(self) -> FastAPI:
+        if self._estado.sub_app is None:
+            chave = self._tem_chave()
+            if chave is None:
+                raise RuntimeError("conta sem chave")
+            banco = self._get_banco()
+            if banco is None:
+                raise RuntimeError("banco não encontrado")
+            conta_obj = Conta(
+                nome=self._conta.slug,
+                url=self._immich_url,
+                chave=chave,
+                pasta=self._conta.pasta,
+            )
+            im = Immich(conta_obj, transporte=self._transporte)
+            imagens = ImagensImmich(im, banco, conta_obj)
+
+            def comum_fn() -> dict[str, str]:
+                """Calcula fotos_em_comum na primeira chamada e guarda por conta,
+                assim a conta que já estava pronta também mostra o selo."""
+                if not self._estado.comum_calculado:
+                    bancos_existentes = _bancos_existentes(self._contas, self._estados)
+                    if self._conta.slug in bancos_existentes:
+                        self._estado.comum_cache = fotos_em_comum(
+                            bancos_existentes, self._conta.slug
+                        )
+                    self._estado.comum_calculado = True
+                return self._estado.comum_cache
+
+            self._estado.sub_app = criar_app(
+                banco, imagens, nomes=self._nomes_dict, comum=comum_fn
+            )
+        return self._estado.sub_app
+
+    async def __call__(
+        self,
+        scope: MutableMapping[str, Any],
+        receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
+        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
+    ) -> None:
+        scope = dict(scope)
+        if self._deve_usar_revisao():
+            app = self._get_revisao_app()
+        else:
+            app = self._setup_app
+        scope["router"] = app.router
+        await app(scope, receive, send)
+
+
+def _bancos_existentes(
+    contas: list[ContaPortal], estados: dict[str, _EstadoConta]
+) -> dict[str, Banco]:
+    """Bancos de contas que já têm parede.db em disco, sem criar arquivo novo."""
+    bancos: dict[str, Banco] = {}
+    for c in contas:
+        bp = c.pasta / "parede.db"
+        if bp.is_file():
+            estado = estados[c.slug]
+            if estado.banco is None:
+                estado.banco = Banco(bp)
+            bancos[c.slug] = estado.banco
+    return bancos
+
+
+def _após_preparo(
+    contas: list[ContaPortal], estados: dict[str, _EstadoConta]
+) -> None:
+    """Chamado ao final da tarefa de preparo: cruza bancos e limpa cache de comum."""
+    bancos = _bancos_existentes(contas, estados)
+    if len(bancos) >= 2:
+        cruzar(bancos)
+    for estado in estados.values():
+        estado.comum_cache = {}
+        estado.comum_calculado = False
+
+
 def criar_portal(
     contas: list[ContaPortal],
     immich_url: str,
@@ -37,102 +375,39 @@ def criar_portal(
 ) -> FastAPI:
     app = FastAPI()
 
-    # Monta estáticos na raiz
     app.mount("/static", StaticFiles(directory=str(_DIR / "static")), name="static")
     app.mount("/fontes", StaticFiles(directory=str(_DIR / "fontes")), name="fontes")
 
-    # Estado por conta
-    preparos: dict[str, Preparo] = {}
-    chaves: dict[str, str] = {}
-    id_usuarios: dict[str, str] = {}
-    bancos: dict[str, Banco] = {}
-    imagens_cache: dict[str, ImagensImmich] = {}
-    comum_cache: dict[str, dict[str, str]] = {}
-    estado_cruzou: dict[str, bool] = {"ja_cruzou": False}
+    estados: dict[str, _EstadoConta] = {c.slug: _EstadoConta(c) for c in contas}
+    nomes_dict = {c.slug: c.nome for c in contas}
 
-    def _get_chave(conta: ContaPortal) -> str | None:
-        """Retorna a chave da conta: chave_env ou arquivo."""
-        if conta.chave_env:
-            return conta.chave_env
-        # Se já salvou via POST, usa a salva
-        if conta.slug in chaves:
-            return chaves[conta.slug]
-        return carregar_chave(conta.pasta)
-
-    def _conta_tem_chave(conta: ContaPortal) -> bool:
-        return _get_chave(conta) is not None
-
-    def _conta_pronta(conta: ContaPortal) -> bool:
-        if not _conta_tem_chave(conta):
-            return False
-        banco_path = conta.pasta / "parede.db"
-        tem_revisoes = banco_path.is_file()
-        if tem_revisoes:
-            try:
-                banco = Banco(banco_path)
-                tem_revisoes = len(list(banco.revisoes())) > 0
-            except OSError:
-                tem_revisoes = False
-        return pronto(conta.pasta, tem_revisoes)
-
-    def _situacao_texto(conta: ContaPortal) -> str:
-        if not _conta_tem_chave(conta):
-            return "sem chave"
-        if _conta_pronta(conta):
-            return "pronta"
-        return "preparando"
-
-    def _outros_ids(conta_slug: str) -> set[str]:
-        return {id_usuarios[s] for s in id_usuarios if s != conta_slug}
-
-    def _get_banco(conta: ContaPortal) -> Banco:
-        if conta.slug not in bancos:
-            bancos[conta.slug] = Banco(conta.pasta / "parede.db")
-        return bancos[conta.slug]
-
-    def _criar_app_conta(conta: ContaPortal) -> FastAPI:
-        banco = _get_banco(conta)
-        from .immich import Immich
-
-        chave = _get_chave(conta)
-        if chave is None:
-            raise RuntimeError("conta sem chave")
-        conta_obj = Conta(
-            nome=conta.slug,
-            url=immich_url,
-            chave=chave,
-            pasta=conta.pasta,
-        )
-        immich = Immich(conta_obj)
-        imagens = ImagensImmich(immich, banco, conta_obj)
-
-        # Nomes para exibição
-        nomes_dict = {c.slug: c.nome for c in contas}
-
-        def comum_fn() -> dict[str, str]:
-            return comum_cache.get(conta.slug, {})
-
-        return criar_app(banco, imagens, nomes=nomes_dict, comum=comum_fn)
-
-    # Sub-apps por conta
-    sub_apps: dict[str, FastAPI] = {}
-
-    def _get_sub_app(conta: ContaPortal) -> FastAPI:
-        if conta.slug not in sub_apps:
-            sub_apps[conta.slug] = _criar_app_conta(conta)
-        return sub_apps[conta.slug]
+    # cruzar uma vez em criar_portal quando há dois bancos
+    bancos_iniciais = _bancos_existentes(contas, estados)
+    if len(bancos_iniciais) >= 2:
+        cruzar(bancos_iniciais)
 
     @app.get("/")
     async def raiz(request: Request) -> HTMLResponse:
         itens = []
         for conta in contas:
-            itens.append(
-                {
-                    "slug": conta.slug,
-                    "nome": conta.nome,
-                    "situacao": _situacao_texto(conta),
-                }
-            )
+            chave = conta.chave_env or carregar_chave(conta.pasta)
+            if chave is None:
+                situacao = "sem chave"
+            else:
+                bp = conta.pasta / "parede.db"
+                tem_revisoes = False
+                if bp.is_file():
+                    estado = estados[conta.slug]
+                    banco = estado.banco
+                    if banco is None:
+                        banco = Banco(bp)
+                        estado.banco = banco
+                    tem_revisoes = len(list(banco.revisoes())) > 0
+                if pronto(conta.pasta, tem_revisoes):
+                    situacao = "pronta"
+                else:
+                    situacao = "preparando"
+            itens.append({"slug": conta.slug, "nome": conta.nome, "situacao": situacao})
         return templates.TemplateResponse(
             request=request,
             name="escolha.html",
@@ -143,204 +418,16 @@ def criar_portal(
     async def slug_sem_barra(slug: str) -> Response:
         return RedirectResponse(url=f"/{slug}/", status_code=307)
 
-    @app.get("/{slug}/")
-    async def conta_raiz(request: Request, slug: str) -> Response:
-        conta = next((c for c in contas if c.slug == slug), None)
-        if conta is None:
-            return JSONResponse({"erro": "conta não encontrada"}, status_code=404)
-
-        if not _conta_tem_chave(conta):
-            # Mostra tela de chave
-            return templates.TemplateResponse(
-                request=request,
-                name="chave.html",
-                context={
-                    "nome": conta.nome,
-                    "base": f"/{slug}",
-                    "immich_url": immich_url,
-                },
-            )
-
-        if not _conta_pronta(conta):
-            # Mostra tela de preparo
-            if slug not in preparos:
-                banco = _get_banco(conta)
-                outros_bancos = {
-                    c.slug: _get_banco(c)
-                    for c in contas
-                    if c.slug != slug and _conta_tem_chave(c)
-                }
-                datas: list[DataEspecial] = []  # datas são carregadas no preparo real
-                from .immich import Immich
-
-                chave = _get_chave(conta)
-                if chave is None:
-                    return JSONResponse({"erro": "conta sem chave"}, status_code=500)
-                conta_obj = Conta(
-                    nome=conta.slug,
-                    url=immich_url,
-                    chave=chave,
-                    pasta=conta.pasta,
-                )
-                immich = Immich(conta_obj)
-                tarefa = tarefa_de_preparo(immich, banco, datas, outros_bancos)
-                preparos[slug] = Preparo(conta.pasta, tarefa)
-            if preparos[slug].situacao().fase == Fase.PARADO:
-                preparos[slug].iniciar()
-            return templates.TemplateResponse(
-                request=request,
-                name="preparo.html",
-                context={"nome": conta.nome, "base": f"/{slug}"},
-            )
-
-        # Conta pronta - delega para o sub-app com reescrita de caminho
-        try:
-            sub_app = _get_sub_app(conta)
-            scope = dict(request.scope)
-            scope["path"] = "/"
-            scope["root_path"] = f"/{slug}"
-            scope["router"] = sub_app.router
-            return await sub_app(scope, request.receive, request._send)  # type: ignore
-        except RuntimeError:
-            # Se falhar ao criar/delegar para sub-app, mostra erro
-            return JSONResponse(
-                {"erro": "erro ao acessar conta pronta"}, status_code=500
-            )
-
-    @app.post("/{slug}/chave")
-    async def salvar_chave_conta(request: Request, slug: str) -> Response:
-        if request.headers.get("X-Parede") != "1":
-            return JSONResponse(
-                {"erro": "cabeçalho X-Parede obrigatório"}, status_code=403
-            )
-
-        conta = next((c for c in contas if c.slug == slug), None)
-        if conta is None:
-            return JSONResponse({"erro": "conta não encontrada"}, status_code=404)
-
-        if _conta_tem_chave(conta):
-            return JSONResponse(
-                {"erro": "conta já tem chave"}, status_code=409
-            )
-
-        try:
-            body = await request.json()
-        except ValueError:
-            return JSONResponse({"erro": "JSON inválido"}, status_code=400)
-
-        chave = body.get("chave")
-        if not isinstance(chave, str):
-            return JSONResponse({"erro": "chave obrigatória"}, status_code=400)
-
-        donos = _outros_ids(slug)
-        try:
-            id_usuario = validar_chave(immich_url, chave, donos, transporte)
-        except ErroChave as exc:
-            return JSONResponse({"erro": str(exc)}, status_code=400)
-        except httpx.RequestError:
-            return JSONResponse({"erro": "falha de rede ao validar chave"}, status_code=502)
-
-        # Salva a chave
-        salvar_chave(conta.pasta, chave)
-        chaves[slug] = chave
-        id_usuarios[slug] = id_usuario
-
-        # Limpa cache de comum para esta conta
-        comum_cache.pop(slug, None)
-
-        return JSONResponse({"ok": True})
-
-    @app.get("/{slug}/preparo/status")
-    async def preparo_status(slug: str) -> Response:
-        conta = next((c for c in contas if c.slug == slug), None)
-        if conta is None:
-            return JSONResponse({"erro": "conta não encontrada"}, status_code=404)
-
-        if slug not in preparos:
-            return JSONResponse(
-                {"fase": "parado", "feitas": 0, "total": 0, "percentual": 0, "mensagem": "Parado"}
-            )
-
-        situacao = preparos[slug].situacao()
-        if situacao.fase == Fase.PRONTO:
-            # Chama cruzar com bancos existentes (uma vez na criação do portal)
-            if not estado_cruzou["ja_cruzou"]:
-                bancos_existentes = {
-                    c.slug: _get_banco(c)
-                    for c in contas
-                    if _conta_tem_chave(c) and (c.pasta / "parede.db").is_file()
-                }
-                if len(bancos_existentes) >= 2:
-                    cruzar(bancos_existentes)
-                estado_cruzou["ja_cruzou"] = True
-
-            # Atualiza comum_cache para esta conta
-            bancos_para_comum = {
-                c.slug: _get_banco(c)
-                for c in contas
-                if _conta_tem_chave(c) and (c.pasta / "parede.db").is_file()
-            }
-            if slug in bancos_para_comum:
-                comum_cache[slug] = fotos_em_comum(bancos_para_comum, slug)
-
-            # Invalida sub-app para ser recriado
-            sub_apps.pop(slug, None)
-            imagens_cache.pop(slug, None)
-
-        return JSONResponse(
-            {
-                "fase": situacao.fase.value,
-                "feitas": situacao.feitas,
-                "total": situacao.total,
-                "percentual": situacao.percentual,
-                "mensagem": situacao.mensagem,
-            }
+    for conta in contas:
+        pagina = PaginaConta(
+            conta,
+            estados[conta.slug],
+            immich_url,
+            transporte,
+            contas,
+            estados,
+            nomes_dict,
         )
-
-    @app.post("/{slug}/preparo/iniciar")
-    async def preparo_iniciar(request: Request, slug: str) -> Response:
-        if request.headers.get("X-Parede") != "1":
-            return JSONResponse(
-                {"erro": "cabeçalho X-Parede obrigatório"}, status_code=403
-            )
-
-        conta = next((c for c in contas if c.slug == slug), None)
-        if conta is None:
-            return JSONResponse({"erro": "conta não encontrada"}, status_code=404)
-
-        if slug in preparos:
-            preparos[slug].iniciar()
-        return JSONResponse({"ok": True})
-
-    @app.api_route(
-        "/{slug}/{caminho:path}",
-        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
-    )
-    async def conta_caminho(request: Request, slug: str, caminho: str) -> Response:
-        conta = next((c for c in contas if c.slug == slug), None)
-        if conta is None:
-            return JSONResponse({"erro": "conta não encontrada"}, status_code=404)
-        if not _conta_pronta(conta):
-            return RedirectResponse(url=f"/{slug}/", status_code=307)
-        sub_app = _get_sub_app(conta)
-        scope = dict(request.scope)
-        scope["path"] = "/" + caminho
-        scope["root_path"] = f"/{slug}"
-        scope["router"] = sub_app.router
-        return await sub_app(scope, request.receive, request._send)  # type: ignore
-
-    # Middleware para redirecionar rotas de conta não pronta
-    @app.middleware("http")
-    async def redirecionar_se_nao_pronta(
-        request: Request, chamar: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        path = request.url.path
-        for conta in contas:
-            prefix = f"/{conta.slug}/"
-            if path.startswith(prefix) and path != prefix and path != f"/{conta.slug}/preparo/status" and path != f"/{conta.slug}/preparo/iniciar" and path != f"/{conta.slug}/chave":
-                if not _conta_pronta(conta):
-                    return RedirectResponse(url=f"/{conta.slug}/", status_code=307)
-                break
-        return await chamar(request)
+        app.mount("/" + conta.slug, pagina)
 
     return app
