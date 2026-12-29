@@ -3,6 +3,8 @@
 {% block conteudo %}
 <header class="cabecalho">
   <h1>Parede de memórias</h1>
+  {% set raiz = request.scope.get('root_path', '') %}
+  {% if raiz %}<a href="/">trocar de conta</a>{% endif %}
 </header>
 <div class="filtros">
   <a class="filtro{% if filtro is none %} ativo{% endif %}" href="{{ request.url_for('listar') }}">Todos ({{ contagens['novo'] + contagens['aprovado'] + contagens['descartado'] }})</a>
