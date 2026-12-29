@@ -107,6 +107,56 @@ class PaginaConta:
             return False
         return self._esta_pronta()
 
+    def _iniciar_preparo_se_parado(self, chave: str) -> None:
+        """Cria o Preparo se ainda nao existe e inicia somente se a fase e parado."""
+        if self._estado.preparo is None:
+            banco = self._get_banco()
+            if banco is None:
+                caminho = self._conta.pasta / "parede.db"
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                self._estado.banco = Banco(caminho)
+                banco = self._estado.banco
+
+            outros: dict[str, Banco] = {}
+            for outro in self._contas:
+                if outro.slug == self._conta.slug:
+                    continue
+                bp = outro.pasta / "parede.db"
+                if bp.is_file():
+                    estado_outro = self._estados[outro.slug]
+                    if estado_outro.banco is None:
+                        estado_outro.banco = Banco(bp)
+                    outros[outro.slug] = estado_outro.banco
+
+            im = Immich(
+                Conta(
+                    nome=self._conta.slug,
+                    url=self._immich_url,
+                    chave=chave,
+                    pasta=self._conta.pasta,
+                ),
+                transporte=self._transporte,
+            )
+
+            def tarefa_com_datas(
+                avisar: Callable[[Fase, int, int], None],
+            ) -> None:
+                conta_obj = Conta(
+                    nome=self._conta.slug,
+                    url=self._immich_url,
+                    chave=chave,
+                    pasta=self._conta.pasta,
+                )
+                datas = carregar_datas(conta_obj)
+                t = tarefa_de_preparo(im, banco, datas, outros)
+                t(avisar)
+                _após_preparo(self._contas, self._estados)
+
+            self._estado.preparo = Preparo(self._conta.pasta, tarefa_com_datas)
+
+        if self._estado.preparo.situacao().fase == Fase.PARADO:
+            self._estado.preparo.iniciar()
+
     def _criar_app_setup(self) -> FastAPI:
         setup = FastAPI()
 
@@ -126,6 +176,7 @@ class PaginaConta:
                 )
             if self._esta_pronta():
                 return RedirectResponse(url=base + "/", status_code=307)
+            self._iniciar_preparo_se_parado(chave)
             return templates.TemplateResponse(
                 request=request,
                 name="preparo.html",
@@ -232,52 +283,7 @@ class PaginaConta:
             if chave is None:
                 return JSONResponse({"erro": "conta sem chave"}, status_code=400)
 
-            if self._estado.preparo is None:
-                banco = self._get_banco()
-                if banco is None:
-                    caminho = self._conta.pasta / "parede.db"
-                    caminho.parent.mkdir(parents=True, exist_ok=True)
-                    self._estado.banco = Banco(caminho)
-                    banco = self._estado.banco
-
-                outros: dict[str, Banco] = {}
-                for outro in self._contas:
-                    if outro.slug == self._conta.slug:
-                        continue
-                    bp = outro.pasta / "parede.db"
-                    if bp.is_file():
-                        estado_outro = self._estados[outro.slug]
-                        if estado_outro.banco is None:
-                            estado_outro.banco = Banco(bp)
-                        outros[outro.slug] = estado_outro.banco
-
-                im = Immich(
-                    Conta(
-                        nome=self._conta.slug,
-                        url=self._immich_url,
-                        chave=chave,
-                        pasta=self._conta.pasta,
-                    ),
-                    transporte=self._transporte,
-                )
-
-                def tarefa_com_datas(
-                    avisar: Callable[[Fase, int, int], None],
-                ) -> None:
-                    conta_obj = Conta(
-                        nome=self._conta.slug,
-                        url=self._immich_url,
-                        chave=chave,
-                        pasta=self._conta.pasta,
-                    )
-                    datas = carregar_datas(conta_obj)
-                    t = tarefa_de_preparo(im, banco, datas, outros)
-                    t(avisar)
-                    _após_preparo(self._contas, self._estados)
-
-                self._estado.preparo = Preparo(self._conta.pasta, tarefa_com_datas)
-
-            self._estado.preparo.iniciar()
+            self._iniciar_preparo_se_parado(chave)
             return JSONResponse({"ok": True})
 
         @setup.middleware("http")
@@ -333,10 +339,13 @@ class PaginaConta:
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
         scope = dict(scope)
-        if self._deve_usar_revisao():
-            app = self._get_revisao_app()
-        else:
+        root_path = scope.get("root_path", "")
+        caminho = scope["path"].removeprefix(root_path)
+        # /preparo/status sempre e servido pelo app de setup, mesmo depois de pronto.
+        if caminho == "/preparo/status" or not self._deve_usar_revisao():
             app = self._setup_app
+        else:
+            app = self._get_revisao_app()
         scope["router"] = app.router
         await app(scope, receive, send)
 
