@@ -154,7 +154,7 @@ class PaginaConta:
 
             self._estado.preparo = Preparo(self._conta.pasta, tarefa_com_datas)
 
-        if self._estado.preparo.situacao().fase == Fase.PARADO:
+        if self._estado.preparo.situacao().fase in (Fase.PARADO, Fase.ERRO):
             self._estado.preparo.iniciar()
 
     def _criar_app_setup(self) -> FastAPI:
@@ -176,7 +176,8 @@ class PaginaConta:
                 )
             if self._esta_pronta():
                 return RedirectResponse(url=base + "/", status_code=307)
-            self._iniciar_preparo_se_parado(chave)
+            if self._estado.preparo is None or self._estado.preparo.situacao().fase == Fase.PARADO:
+                self._iniciar_preparo_se_parado(chave)
             return templates.TemplateResponse(
                 request=request,
                 name="preparo.html",
@@ -339,6 +340,7 @@ class PaginaConta:
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
         scope = dict(scope)
+        scope["app_root_path"] = scope.get("root_path", "")
         root_path = scope.get("root_path", "")
         caminho = scope["path"].removeprefix(root_path)
         # /preparo/status sempre e servido pelo app de setup, mesmo depois de pronto.
