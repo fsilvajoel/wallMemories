@@ -48,3 +48,6 @@ Paginação por `page` enquanto `hasNextPage` for `true`. `name` pode ser nulo o
 - `GET /albums?name=Parede&isOwned=true` (nome exato): `[{"id": "al1", "albumName": "Parede"}]`
 - `POST /albums` com `{"albumName": "Parede"}`: `{"id": "al1", "albumName": "Parede"}`
 - `PUT /albums/{id}/assets` com `{"ids": ["f1"]}`: `[{"id": "f1", "success": true}]`; foto repetida vem com `"success": false, "error": "duplicate"`, o que não é falha. Outro `error` é falha.
+
+## GET /api-keys/me
+Devolve a chave usada no pedido: `{"id": "k1", "name": "Parede", "permissions": ["asset.read", "user.read"]}`. Chave com todas as permissões vem como `["all"]`. Não exige permissão específica.
