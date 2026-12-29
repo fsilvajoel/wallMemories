@@ -139,6 +139,7 @@ def analisar(
     datas: list[DataEspecial],
     outros: dict[str, Banco],
     avisar: Callable[[int, int], None] | None = None,
+    avisar_escolha: Callable[[int, int], None] | None = None,
 ) -> int:
     """Detecta momentos, mede qualidade e cria revisoes. Retorna o numero de revisoes salvas."""
     fotos = [f for f in banco.fotos() if not eh_print(f)]
@@ -186,8 +187,12 @@ def analisar(
 
     outras = {nome: _ler_outra_conta(outro) for nome, outro in outros.items()}
     contador = 0
+    total_momentos = len(momentos)
 
-    for momento in momentos:
+    for indice, momento in enumerate(momentos, start=1):
+        if avisar_escolha is not None:
+            avisar_escolha(indice, total_momentos)
+
         fotos_momento = [
             fotos_por_id[i] for i in momento.fotos if i in fotos_por_id and i in qualidades
         ]
