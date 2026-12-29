@@ -326,6 +326,14 @@ class Banco:
         with self._lock, self._conexao:
             self._conexao.execute("DELETE FROM revisoes WHERE id = ?", (id,))
 
+    def marcar_repetido(self, id: str, conta: str | None) -> None:
+        """Atualiza apenas a coluna repetido_em da revisão, sem regravar os outros campos."""
+        with self._lock, self._conexao:
+            self._conexao.execute(
+                "UPDATE revisoes SET repetido_em = ? WHERE id = ?",
+                (conta, id),
+            )
+
     @staticmethod
     def _valores_revisao(revisao: Revisao) -> tuple[object, ...]:
         def cortes_json(cortes: dict[str, tuple[float, float, float]]) -> str:
