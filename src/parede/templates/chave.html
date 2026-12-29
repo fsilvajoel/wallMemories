@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chave do Immich &mdash; {{ nome }}</title>
+<link rel="stylesheet" href="/static/chave.css">
+</head>
+<body data-base="{{ base }}" data-nome="{{ nome }}">
+<header class="cabecalho">
+  <h1>Chave do Immich</h1>
+  <p>Conta: {{ nome }}</p>
+</header>
+<main>
+  <section class="passo-a-passo">
+    <h2>Como criar a chave no Immich</h2>
+    <ol>
+      <li>Abra no navegador (n&atilde;o no aplicativo) o link <code>{{ immich_url }}/user-settings?isOpen=api-keys</code> e entre com o seu pr&oacute;prio login.</li>
+      <li>Caminho alternativo: foto de perfil no canto superior direito, "Configura&ccedil;&otilde;es da Conta", "Chaves de API".</li>
+      <li>Toque em "Nova Chave de API".</li>
+      <li>Em "Nome" escreva <strong>Parede</strong>.</li>
+      <li>Em "Permiss&atilde;o" marque somente as nove op&ccedil;&otilde;es abaixo, uma por linha e agrupadas (album, albumAsset, asset, face, person, user), sem marcar "Selecionar todos":</li>
+      <ul class="permissoes-lista">
+        <li>album: <code>album.read</code>, <code>album.create</code></li>
+        <li>albumAsset: <code>albumAsset.create</code></li>
+        <li>asset: <code>asset.read</code>, <code>asset.view</code>, <code>asset.download</code></li>
+        <li>face: <code>face.read</code></li>
+        <li>person: <code>person.read</code></li>
+        <li>user: <code>user.read</code></li>
+      </ul>
+      <li>Toque em "Criar".</li>
+      <li>Copie a chave, que s&oacute; aparece uma vez, e cole no campo abaixo.</li>
+    </ol>
+  </section>
+
+  <section class="aviso">
+    <p>Esta chave s&oacute; permite <strong>ler</strong> suas fotos e dados. Ela n&atilde;o permite apagar nem alterar fotos.</p>
+  </section>
+
+  <section class="formulario">
+    <h2>Inserir a chave</h2>
+    <label for="chave">Chave de API do Immich</label>
+    <input type="text" id="chave" name="chave" autocomplete="off" autocapitalize="off">
+    <div id="erro" class="erro" hidden></div>
+    <button type="button" id="salvar">Salvar chave</button>
+  </section>
+</main>
+<script type="module" src="/static/chave.js"></script>
+</body>
+</html>

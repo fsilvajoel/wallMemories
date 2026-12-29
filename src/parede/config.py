@@ -3,6 +3,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+from .chaves import carregar_chave
 from .tipos import Conta, DataEspecial
 
 RAIZ = Path(__file__).resolve().parent.parent.parent
@@ -30,6 +31,10 @@ def carregar_conta(nome: str) -> Conta:
     env = _variaveis_env()
     url = env.get("IMMICH_URL", "")
     chave = env.get(f"IMMICH_KEY_{nome.upper()}", "")
+    if not chave:
+        chave_do_arquivo = carregar_chave(RAIZ / "dados" / nome)
+        if chave_do_arquivo is not None:
+            chave = chave_do_arquivo
     if not chave:
         raise ValueError(f"IMMICH_KEY_{nome.upper()} não preenchida no .env")
     return Conta(nome=nome, url=url, chave=chave, pasta=RAIZ / "dados" / nome)
