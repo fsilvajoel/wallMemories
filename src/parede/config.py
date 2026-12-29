@@ -12,7 +12,7 @@ ENV_PATH = RAIZ / ".env"
 _CONTAS_VALIDAS = ("joel", "esposa")
 
 
-def _variaveis_env() -> dict[str, str]:
+def variaveis_env() -> dict[str, str]:
     variaveis: dict[str, str] = {}
     if not ENV_PATH.is_file():
         return variaveis
@@ -28,7 +28,7 @@ def _variaveis_env() -> dict[str, str]:
 def carregar_conta(nome: str) -> Conta:
     if nome not in _CONTAS_VALIDAS:
         raise ValueError(f"conta desconhecida: {nome!r}; esperada 'joel' ou 'esposa'")
-    env = _variaveis_env()
+    env = variaveis_env()
     url = env.get("IMMICH_URL", "")
     chave = env.get(f"IMMICH_KEY_{nome.upper()}", "")
     if not chave:
@@ -58,3 +58,12 @@ def carregar_datas(conta: Conta) -> list[DataEspecial]:
             )
         )
     return saida
+
+
+def nome_exibido(conta: str) -> str:
+    """Nome para exibir da conta: NOME_JOEL/NOME_ESPOSA do .env, com padrao."""
+    env = variaveis_env()
+    valor = env.get(f"NOME_{conta.upper()}", "").strip()
+    if valor:
+        return valor
+    return {"joel": "Joel", "esposa": "Esposa"}.get(conta, conta)

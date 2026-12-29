@@ -39,7 +39,12 @@ class AcaoBody(BaseModel):
     corte: list[float] | None = None
 
 
-def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI:
+def criar_app(
+    repo: Repositorio,
+    imagens: Imagens,
+    nomes: dict[str, str] | None = None,
+    comum: Callable[[], dict[str, str]] | None = None,
+) -> FastAPI:
     app = FastAPI()
 
     app.mount("/static", StaticFiles(directory=str(_DIR / "static")), name="static")
@@ -77,10 +82,17 @@ def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI:
             itens.append(
                 {"revisao": revisao, "capa": capa, "sem_local": bool(revisao.sem_local)}
             )
+        comum_map: dict[str, str] = comum() if comum is not None else {}
         return templates.TemplateResponse(
             request=request,
             name="lista.html",
-            context={"itens": itens, "filtro": filtro, "contagens": contagens},
+            context={
+                "itens": itens,
+                "filtro": filtro,
+                "contagens": contagens,
+                "nomes": nomes or {},
+                "comum": comum_map,
+            },
         )
 
     @app.get("/momento/{momento_id}")
@@ -116,6 +128,7 @@ def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI:
                         proximo = candidato.id
                         break
                 break
+        comum_map: dict[str, str] = comum() if comum is not None else {}
         return templates.TemplateResponse(
             request=request,
             name="momento.html",
@@ -125,6 +138,8 @@ def criar_app(repo: Repositorio, imagens: Imagens) -> FastAPI:
                 "versoes": versoes,
                 "avisos": avisos,
                 "proximo": proximo,
+                "nomes": nomes or {},
+                "comum": comum_map,
             },
         )
 

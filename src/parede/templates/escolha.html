@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parede de memórias</title>
+<link rel="stylesheet" href="/static/escolha.css">
+</head>
+<body>
+<header class="cabecalho">
+  <h1>Parede de memórias</h1>
+</header>
+<main>
+  <section class="contas">
+    {% for item in itens %}
+    <a class="conta" href="/{{ item.slug }}/">
+      <div class="conta-nome">{{ item.nome }}</div>
+      <div class="conta-situacao">{{ item.situacao }}</div>
+    </a>
+    {% endfor %}
+  </section>
+</main>
+</body>
+</html>
