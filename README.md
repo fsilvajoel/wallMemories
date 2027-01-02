@@ -11,13 +11,33 @@ O programa funciona em quatro etapas:
    recuperando a data mais confiável (EXIF ou nome do arquivo).
 2. `analisar` — detecta momentos importantes, mede a qualidade de cada foto e
    cria uma revisão com as 4 escolhidas e até 8 reservas de cada momento.
-3. `revisar` — sobe uma página web na rede local (porta 8090 para `joel`, 8091 para `esposa`) para revisar,
-   editar legendas, ajustar cortes, aprovar ou descartar momentos pelo celular.
+3. `revisar` — sobe um portal web na rede local (porta 8090) com a escolha entre
+   as duas contas do casal (slugs "joel" e "esposa"). Permite cadastrar a chave
+   do Immich, preparar e revisar cada conta, tudo sem senha.
 4. `entregar` — baixa os originais aprovados, gera as Polaroids (JPEG 95, 300
    dpi) e publica as fotos em um álbum do Immich.
 
 Os textos visíveis usam português com acentos e o código é tipado com
 `mypy --strict`.
+
+## Tela de entrada (portal)
+
+O comando `revisar` inicia um único servidor FastAPI na porta 8090 que serve
+como portal de entrada para as duas contas. Ao acessar `http://<ip>:8090/` no
+celular, você vê dois botões grandes — um para cada conta — com a situação
+atual: "sem chave", "preparando" ou "pronta".
+
+- **Sem chave**: ao tocar no botão, abre uma página com instruções para criar
+  a chave de API no Immich e um campo para colar a chave. A chave é validada
+  contra o Immich antes de ser salva.
+- **Preparando**: mostra o progresso (leitura, medição, escolha) com barra e
+  percentual. Pode fechar a página e voltar depois.
+- **Pronta**: abre a tela de revisão de momentos (lista, momento, polaroids).
+
+Não há senha nem autenticação: o portal é destinado a uso na rede local
+confiável. O cabeçalho `X-Parede: 1` é exigido apenas para operações de
+escrita (salvar chave, iniciar preparo, ações de revisão) como proteção
+contra CSRF acidental.
 
 ## Chave do Immich
 
@@ -45,9 +65,13 @@ Crie um `.env` na raiz do repositório (exemplo em `.env.example`):
 IMMICH_URL=http://immich.local:2283
 IMMICH_KEY_JOEL=sua-chave-sintetica-aqui
 IMMICH_KEY_ESPOSA=sua-chave-sintetica-aqui
+NOME_JOEL=Joel
+NOME_ESPOSA=Esposa
 ```
 
 A chave nunca aparece em mensagens de erro, logs nem no `repr` da conta.
+Os nomes `NOME_JOEL` e `NOME_ESPOSA` são opcionais; o padrão é "Joel" e
+"Esposa".
 
 ## Arquivo `datas.toml`
 
@@ -72,14 +96,16 @@ mes = 12
 ```
 uv run parede coletar --conta joel
 uv run parede analisar --conta joel
-uv run parede revisar --conta joel
+uv run parede revisar
 uv run parede entregar --conta joel
 ```
 
-Repita para a segunda conta (`--conta esposa`), com a chave dela criada
-independentemente. O comando `entregar` aceita `--album <nome>` (padrão
-`Parede`), `--sem-album` (gera apenas as pastas, sem tocar no álbum) e
-`--mesmo-sem-local` (entrega mesmo quando há foto aprovada sem local).
+Repita `coletar` e `analisar` para a segunda conta (`--conta esposa`), com a
+chave dela criada independentemente. O comando `revisar` não aceita `--conta`
+(opcional e ignorado) porque sobe o portal com as duas contas. O comando
+`entregar` aceita `--album <nome>` (padrão `Parede`), `--sem-album` (gera
+apenas as pastas, sem tocar no álbum) e `--mesmo-sem-local` (entrega mesmo
+quando há foto aprovada sem local).
 
 Saída da entrega em `dados/<conta>/entrega/originais/` e
 `dados/<conta>/entrega/polaroids/`, com nomes `AAAA-MM-DD_titulo_N_id.ext`.

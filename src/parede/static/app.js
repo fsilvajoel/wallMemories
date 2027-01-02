@@ -1,4 +1,9 @@
 const CABECALHO = { "X-Parede": "1", "Content-Type": "application/json" };
+const BASE = document.body.dataset.base || "";
+
+function comBase(caminho) {
+  return BASE + caminho;
+}
 
 function elementoErro() {
   return document.getElementById("erro");
@@ -21,7 +26,7 @@ function esconderErro() {
 
 async function api(caminho, corpo) {
   esconderErro();
-  const resposta = await fetch(caminho, {
+  const resposta = await fetch(comBase(caminho), {
     method: "POST",
     headers: CABECALHO,
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
@@ -184,7 +189,7 @@ function initMomento() {
         }
         const img = $foto(fotoId, "img.foto-polaroid");
         if (img && resposta && resposta.versoes) {
-          img.src = `/polaroid/${momento}/${fotoId}?v=${resposta.versoes[fotoId]}`;
+          img.src = comBase(`/polaroid/${momento}/${fotoId}?v=${resposta.versoes[fotoId]}`);
         }
         const artigo = $foto(fotoId, "article.polaroid");
         const semLocal = Array.isArray(resposta?.sem_local) ? resposta.sem_local : [];
@@ -235,9 +240,9 @@ function initMomento() {
           estado: botao.dataset.estado,
         });
         if (resposta && resposta.proximo) {
-          location.href = `/momento/${resposta.proximo}`;
+          location.href = comBase(`/momento/${resposta.proximo}`);
         } else {
-          location.href = "/";
+          location.href = comBase("/");
         }
       } catch {
         // erro ja mostrado
@@ -343,7 +348,7 @@ function initMomento() {
         const y = parseFloat(artigo.dataset.corteY ?? "0");
         const lado = parseFloat(artigo.dataset.corteLado ?? "1");
         estadoCorte = { x, y, lado };
-        fotoCorte.src = `/foto/${fotoId}`;
+        fotoCorte.src = comBase(`/foto/${fotoId}`);
       }
       if (entradaTamanho && estadoCorte) {
         entradaTamanho.value = Math.round(estadoCorte.lado * 100);
@@ -416,13 +421,9 @@ function initMomento() {
   document.getElementById("corte-salvar").addEventListener("click", async () => {
     if (!fotoEmEdicao || !estadoCorte || !quadrado || !containerCorte) return;
     try {
-      const rect = containerCorte.getBoundingClientRect();
-      const L = rect.width;
-      const A = rect.height;
-      const S = quadrado.offsetWidth || 0;
-      const x = parseFloat(quadrado.style.left) / L;
-      const y = parseFloat(quadrado.style.top) / A;
-      const lado = S / Math.min(L, A);
+      const x = estadoCorte.x;
+      const y = estadoCorte.y;
+      const lado = estadoCorte.lado;
       const resposta = await enviarAcao(`/momento/${momento}/corte`, {
         foto_id: fotoEmEdicao,
         corte: [x, y, lado],
@@ -430,7 +431,7 @@ function initMomento() {
       if (modal) modal.hidden = true;
       const img = $foto(fotoEmEdicao, "img.foto-polaroid");
       if (img && resposta && resposta.versoes) {
-        img.src = `/polaroid/${momento}/${fotoEmEdicao}?v=${resposta.versoes[fotoEmEdicao]}`;
+        img.src = comBase(`/polaroid/${momento}/${fotoEmEdicao}?v=${resposta.versoes[fotoEmEdicao]}`);
       }
       const artigo = $foto(fotoEmEdicao, "article.polaroid");
       if (artigo) {

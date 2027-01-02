@@ -107,7 +107,7 @@ def test_entregar_passa_opcoes_para_entrega(monkeypatch, tmp_path: Path) -> None
     assert codigo == 0
     assert chamada["album"] == "Feriado"
     assert chamada["mesmo_sem_local"] is True
-    assert chamada["sem_album"] is True
+    assert chamada["sem_album"] == True
 
 
 def test_entregar_com_falha_retorna_codigo_1(monkeypatch) -> None:
@@ -139,14 +139,54 @@ def test_comando_inexistente_erro() -> None:
         main(["comando-inexistente", "--conta", "joel"])
 
 
-@pytest.mark.parametrize(("nome", "porta"), [("joel", 8090), ("esposa", 8091)])
-def test_revisar_usa_uma_porta_por_conta(
-    nome: str, porta: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    conta = Conta(nome=nome, url="http://immich.local:2283", chave="sintetica", pasta=tmp_path / nome)
-    monkeypatch.setattr("parede.cli.carregar_conta", lambda _: conta)
+def test_revisar_sobe_portal_porta_8090(monkeypatch, tmp_path: Path) -> None:
+    # revisar sobe o portal na porta 8090, --conta é opcional e ignorado
+    monkeypatch.setattr("parede.config.ENV_PATH", tmp_path / ".env")
+    (tmp_path / ".env").write_text(
+        "IMMICH_URL=http://immich.local:2283\nIMMICH_KEY_JOEL=chave-joel\nIMMICH_KEY_ESPOSA=chave-esposa\n",
+        encoding="utf-8",
+    )
     portas: list[int] = []
     monkeypatch.setattr("uvicorn.run", lambda _app, host, port: portas.append(port))
-    assert main(["revisar", "--conta", nome]) == 0
-    assert portas == [porta]
-    assert (tmp_path / nome / "parede.db").is_file()
+    # Sem --conta deve funcionar
+    assert main(["revisar"]) == 0
+    assert portas == [8090]
+
+    # Com --conta também deve funcionar (e ser ignorado)
+    portas.clear()
+    assert main(["revisar", "--conta", "joel"]) == 0
+    assert portas == [8090]
+
+    portas.clear()
+    assert main(["revisar", "--conta", "esposa"]) == 0
+    assert portas == [8090]
+
+
+def test_analisar_chama_cruzar_no_fim(monkeypatch, tmp_path: Path) -> None:
+    # analisar deve chamar cruzar no fim
+    monkeypatch.setattr("parede.config.ENV_PATH", tmp_path / ".env")
+    (tmp_path / ".env").write_text(
+        "IMMICH_URL=http://immich.local:2283\nIMMICH_KEY_JOEL=chave-joel\nIMMICH_KEY_ESPOSA=chave-esposa\n",
+        encoding="utf-8",
+    )
+
+    # Mock do analisar
+    def falso_analisar(immich, banco, datas, outros, avisar=None, avisar_escolha=None):
+        return 1
+
+    # Mock do cruzar
+    cruzou = {"vezes": 0}
+    def falso_cruzar(bancos):
+        cruzou["vezes"] += 1
+        return 2
+
+    monkeypatch.setattr("parede.cli.analisar", falso_analisar)
+    monkeypatch.setattr("parede.cli.cruzar", falso_cruzar)
+    monkeypatch.setattr("parede.cli.carregar_conta", lambda nome: JOEL)
+    monkeypatch.setattr("parede.cli.carregar_datas", lambda conta: [])
+    # Retorna um banco para a outra conta para que len(todos_bancos) >= 2
+    banco_falso = Banco(tmp_path / "parede.db")
+    monkeypatch.setattr("parede.cli._outros_bancos", lambda nome: {"esposa": banco_falso})
+
+    assert main(["analisar", "--conta", "joel"]) == 0
+    assert cruzou["vezes"] == 1

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
@@ -63,18 +64,23 @@ class ResumoColeta:
     sem_data: int
 
 
-def coletar(immich: Immich, banco: Banco) -> ResumoColeta:
+def coletar(
+    immich: Immich,
+    banco: Banco,
+    avisar: Callable[[int], None] | None = None,
+) -> ResumoColeta:
     """Copia as fotos do Immich para o banco com a data mais confiável.
 
     Todas as páginas são lidas antes de gravar, de modo que um erro no meio
     da leitura não remove nada do banco.
+    `avisar` e chamado com a quantidade de fotos lidas a cada 200 fotos e no fim.
     """
     fotos_imich = list(immich.fotos())
     total = len(fotos_imich)
     prints = 0
     sem_data = 0
     atualizadas: list[Foto] = []
-    for foto in fotos_imich:
+    for lidas, foto in enumerate(fotos_imich, start=1):
         if eh_print(foto):
             prints += 1
         quando = foto.quando
@@ -86,6 +92,10 @@ def coletar(immich: Immich, banco: Banco) -> ResumoColeta:
         if quando is not foto.quando:
             foto = replace(foto, quando=quando)
         atualizadas.append(foto)
+        if avisar is not None and lidas % 200 == 0:
+            avisar(lidas)
     banco.salvar_fotos(atualizadas)
     banco.salvar_pessoas(immich.pessoas())
+    if avisar is not None:
+        avisar(total)
     return ResumoColeta(total=total, prints=prints, sem_data=sem_data)

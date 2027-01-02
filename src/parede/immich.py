@@ -51,6 +51,16 @@ class Immich:
             raise ErroImmich("Resposta inesperada de /users/me")
         return id_usuario
 
+    def minhas_permissoes(self) -> set[str]:
+        """Devolve o conjunto de permissões da chave atual via GET /api-keys/me."""
+        resposta = self._cliente.get("/api-keys/me")
+        self._verificar(resposta)
+        dados = cast("dict[str, object]", resposta.json())
+        permissoes = dados.get("permissions")
+        if not isinstance(permissoes, list):
+            return set()
+        return {p for p in permissoes if isinstance(p, str)}
+
     def _pagina_post(
         self, caminho: str, corpo: dict[str, object]
     ) -> Iterator[dict[str, object]]:

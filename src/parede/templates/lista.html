@@ -3,6 +3,8 @@
 {% block conteudo %}
 <header class="cabecalho">
   <h1>Parede de memórias</h1>
+  {% set raiz = request.scope.get('root_path', '') %}
+  {% if raiz %}<a href="/">trocar de conta</a>{% endif %}
 </header>
 <div class="filtros">
   <a class="filtro{% if filtro is none %} ativo{% endif %}" href="{{ request.url_for('listar') }}">Todos ({{ contagens['novo'] + contagens['aprovado'] + contagens['descartado'] }})</a>
@@ -34,7 +36,7 @@
       {% if revisao.motivos %}<p class="motivos">{{ revisao.motivos|join(", ") }}</p>{% endif %}
       <p class="total">{{ revisao.total_fotos }} fotos</p>
       <p class="estado-texto">{% if estadoAtual == "aprovado" %}Aprovado{% elif estadoAtual == "descartado" %}Descartado{% else %}Novo{% endif %}</p>
-      {% if revisao.repetido_em %}<p class="conta">também na conta de {{ revisao.repetido_em }}</p>{% endif %}
+      {% if revisao.repetido_em %}<p class="conta">também na conta de {{ nomes.get(revisao.repetido_em, revisao.repetido_em) }}</p>{% endif %}
       {% if item.sem_local %}<p class="falta-local">falta local</p>{% endif %}
       <div class="botoes-card">
         <button type="button" data-estado="aprovado" data-momento="{{ revisao.id }}" class="botao-estado{% if estadoAtual == 'aprovado' %} ativo{% endif %}">Aprovar</button>

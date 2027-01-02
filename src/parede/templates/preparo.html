@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preparo</title>
+<link rel="stylesheet" href="/static/preparo.css">
+</head>
+<body data-pagina="preparo" data-nome="{{ nome }}" data-base="{{ base }}">
+  <div id="erro" hidden></div>
+  <header class="cabecalho">
+    <h1>Parede de memórias — {{ nome }}</h1>
+  </header>
+  <main>
+    <p class="aviso">O preparo leva alguns minutos. Você pode fechar a página e voltar depois.</p>
+    <div class="bloco-progresso">
+      <p class="etapa" id="etapa">Lendo suas fotos</p>
+      <div class="barra-container">
+        <div class="barra" id="barra"></div>
+      </div>
+      <p class="percentual" id="percentual">0%</p>
+      <p class="contador" id="contador">0</p>
+    </div>
+    <p class="mensagem" id="mensagem"></p>
+    <button id="tentar-novamente" hidden type="button">Tentar de novo</button>
+  </main>
+  <script type="module" src="/static/preparo.js"></script>
+</body>
+</html>

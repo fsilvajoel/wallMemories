@@ -41,6 +41,7 @@
     {% endif %}
     {% if foto_id in revisao.sem_local %}<p class="falta-local">falta local</p>{% endif %}
     {% if aviso %}<p class="aviso-resolucao">resolução baixa para impressão</p>{% endif %}
+    {% if foto_id in comum %}<p class="comum">essa foto também está na conta de {{ nomes[comum[foto_id]] }}</p>{% endif %}
     <textarea class="legenda" rows="2" data-foto-id="{{ foto_id }}">{{ revisao.legendas.get(foto_id, "") }}</textarea>
     <button type="button" class="salvar-legenda" data-foto-id="{{ foto_id }}">Salvar legenda</button>
     <span class="status-salvo" data-foto-id="{{ foto_id }}" hidden>Salvo</span>
@@ -60,6 +61,7 @@
   {% if f %}
     <figure class="reserva">
       <img src="{{ request.url_for('ver_foto', foto_id=foto_id) }}" loading="lazy" alt="{{ f.nome_arquivo }}" data-foto-id="{{ foto_id }}">
+      {% if foto_id in comum %}<p class="comum">essa foto também está na conta de {{ nomes[comum[foto_id]] }}</p>{% endif %}
       <button type="button" class="incluir" data-foto-id="{{ foto_id }}">Incluir</button>
     </figure>
   {% endif %}
